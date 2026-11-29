@@ -5,6 +5,7 @@
 // the same code paths run against either backend.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { writableDir } from './runtime';
 import crypto from 'node:crypto';
 import type {
   Project,
@@ -568,7 +569,10 @@ function emptyDb(): DbShape {
 }
 
 function dataFile(): string {
-  return process.env.VEYRA_DATA_FILE || path.join(process.cwd(), '.data', 'veyra.json');
+  // writableDir() is /tmp/veyra on a serverless host, where process.cwd() is
+  // read-only; .data/ everywhere else. Ephemeral by nature there — see
+  // runtime.ts and the warning on /api/health.
+  return process.env.VEYRA_DATA_FILE || path.join(writableDir(), 'veyra.json');
 }
 
 let cache: DbShape | null = null;

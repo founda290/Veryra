@@ -304,11 +304,12 @@ Until steps 1–4 are done, the honest state is what ships today: Chromium is th
 ## 13. Known limitations
 
 1. **Firefox and WebKit are not implemented** — see §12. Cross-engine comparison therefore compares Chromium against Chromium today.
-2. **Chromium does not start in the development sandbox** (SIGBUS on launch, no NSS/NSPR present, downloads blocked) — see §11. Every capture, preview and comparison path is implemented and unit/integration-tested up to the browser boundary, and fails with a recorded reason in this environment rather than producing a placeholder image.
-3. **One browser per process.** A crashed instance is recreated on the next call, but in-flight renders in that process fail. Multi-process isolation (one browser per worker replica) is the production answer.
-4. **No video or interaction recording.** Captures are still images; hover states, carousels and animations are not represented.
-5. **No proxy support.** There is no egress proxy configuration, so DNS-pinning and geo-specific captures are not available.
-6. **Cookie banners and consent walls are not dismissed.** What the browser sees is what is captured — including a banner covering the hero. That is the honest result, and it is visible in the capture.
-7. **`networkidle2` can time out** on pages with persistent connections (analytics beacons, websockets). Use `load` + a longer settle delay for those targets.
-8. **Very tall pages are truncated** (texture limits) and reported as partial; there is no stitched multi-pass capture yet. Stitching is a roadmap item.
-9. **Device emulation is not device testing.** Touch behaviour, real GPU rasterisation, browser chrome height and OS-level font rendering are not reproduced.
+2. **A serverless web tier has no browser at all.** `browser.ts` checks `isServerless()` before importing an engine and fails with the reason (run `workers/browser-worker.ts` elsewhere); `probeEngines()` then reports all three engines unavailable, and the Vercel build excludes the 75 MB browser package from function traces.
+3. **Chromium does not start in the development sandbox** (SIGBUS on launch, no NSS/NSPR present, downloads blocked) — see §11. Every capture, preview and comparison path is implemented and unit/integration-tested up to the browser boundary, and fails with a recorded reason in this environment rather than producing a placeholder image.
+4. **One browser per process.** A crashed instance is recreated on the next call, but in-flight renders in that process fail. Multi-process isolation (one browser per worker replica) is the production answer.
+5. **No video or interaction recording.** Captures are still images; hover states, carousels and animations are not represented.
+6. **No proxy support.** There is no egress proxy configuration, so DNS-pinning and geo-specific captures are not available.
+7. **Cookie banners and consent walls are not dismissed.** What the browser sees is what is captured — including a banner covering the hero. That is the honest result, and it is visible in the capture.
+8. **`networkidle2` can time out** on pages with persistent connections (analytics beacons, websockets). Use `load` + a longer settle delay for those targets.
+9. **Very tall pages are truncated** (texture limits) and reported as partial; there is no stitched multi-pass capture yet. Stitching is a roadmap item.
+10. **Device emulation is not device testing.** Touch behaviour, real GPU rasterisation, browser chrome height and OS-level font rendering are not reproduced.

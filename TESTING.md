@@ -19,7 +19,7 @@ Veyra's test strategy follows one rule: **a test must fail when the product woul
 
 ## 1. Suite at a glance
 
-**13 files · 189 tests · ~4 s** (`npm test`, Node 22, no browser required).
+**14 files · 200 tests · ~4 s** (`npm test`, Node 22, no browser required).
 
 | File                           | Tests | Focus                                                                                |
 | ------------------------------ | ----- | ------------------------------------------------------------------------------------ |
@@ -34,6 +34,7 @@ Veyra's test strategy follows one rule: **a test must fail when the product woul
 | `tests/devices-skills.test.ts` | 11    | Preset integrity, engine honesty, skill metadata                                     |
 | `tests/store-file.test.ts`     | 12    | Ownership scoping, cascade delete, retention, jobs, snapshot isolation               |
 | `tests/analysis.test.ts`       | 10    | WCAG contrast, deterministic findings                                                |
+| `tests/runtime.test.ts`        | 11    | Serverless detection, writable-dir defaults, honest host warnings                    |
 | `tests/logger.test.ts`         | 8     | Redaction and level thresholds                                                       |
 | `tests/queue.test.ts`          | 9     | Idempotency, attempts, dead-lettering, worker poll, idle draining                    |
 
@@ -44,7 +45,7 @@ Plus `scripts/smoke.ts` — a live end-to-end test against a running server (§7
 ## 2. Running the tests
 
 ```bash
-npm test                  # vitest run — all 189 tests
+npm test                  # vitest run — all 200 tests
 npm run test:watch        # watch mode
 npm run test:coverage     # v8 coverage over src/lib (text + lcov)
 npm run typecheck         # tsc --noEmit

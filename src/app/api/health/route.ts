@@ -4,6 +4,7 @@ import { queueStats } from '@/lib/queue';
 import { probeEngines } from '@/lib/browser';
 import { aiStatus } from '@/lib/ai';
 import { storageRoot } from '@/lib/storage';
+import { hostInfo } from '@/lib/runtime';
 import { json, serverError } from '@/lib/api';
 
 export const runtime = 'nodejs';
@@ -66,6 +67,8 @@ export async function GET(request: Request) {
 
     const queue = queueStats();
     const ai = aiStatus();
+    const store = getStore();
+    const host = hostInfo(store.backend);
     const healthy = Object.values(checks).every((c) => c.ok);
 
     return json(
@@ -76,6 +79,10 @@ export async function GET(request: Request) {
         uptimeSeconds: Math.round(process.uptime()),
         timestamp: new Date().toISOString(),
         checks,
+        host,
+        // Never empty on a serverless host: ephemeral persistence and the
+        // absent browser runtime are facts an operator must see, not footnotes.
+        warnings: host.warnings,
         queue: { ...queue, mode: queue.redisConfigured ? 'redis' : 'in-process' },
         ai: {
           configured: ai.configured,

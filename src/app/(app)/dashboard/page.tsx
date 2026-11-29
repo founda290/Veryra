@@ -8,7 +8,8 @@ import { queueStats } from '@/lib/queue';
 import { DEVICE_PRESETS } from '@/lib/devices';
 import { MAX_ACTIVE_SCANS_PER_USER, MAX_PAGES_PER_SCAN, TEMP_TTL_HOURS } from '@/lib/scanner';
 import { DashboardClient } from '@/components/DashboardClient';
-import { EmptyState, InfoNote } from '@/components/ui';
+import { EmptyState, ErrorNote, InfoNote } from '@/components/ui';
+import { hostInfo } from '@/lib/runtime';
 import { IconScan, IconFolder, IconSpark, IconImage } from '@/components/icons';
 
 export const metadata: Metadata = { title: 'Dashboard' };
@@ -68,7 +69,7 @@ export default async function DashboardPage() {
         </div>
       </header>
 
-      <SystemBanner ai={ai} queue={queue} store={store.backend} supabaseConfigured={supabaseConfigured()} authMode={user.mode} />
+      <SystemBanner ai={ai} queue={queue} store={store.backend} supabaseConfigured={supabaseConfigured()} authMode={user.mode} host={hostInfo(store.backend)} />
 
       <DashboardClient
         limits={{ maxActiveScansPerUser: MAX_ACTIVE_SCANS_PER_USER, maxPagesPerScan: MAX_PAGES_PER_SCAN, screenshotTtlHours: TEMP_TTL_HOURS }}
@@ -245,12 +246,14 @@ function SystemBanner({
   store,
   supabaseConfigured,
   authMode,
+  host,
 }: {
   ai: ReturnType<typeof aiStatus>;
   queue: ReturnType<typeof queueStats>;
   store: string;
   supabaseConfigured: boolean;
   authMode: string;
+  host: ReturnType<typeof hostInfo>;
 }) {
   const notes: string[] = [];
   if (!supabaseConfigured) {
@@ -269,9 +272,14 @@ function SystemBanner({
   if (!queue.redisConfigured) {
     notes.push('Queue: in-process mode with the same job contract. Set REDIS_URL to run the separate BullMQ worker pool.');
   }
-  if (!notes.length) return null;
+  if (!notes.length && !host.warnings.length) return null;
   return (
     <div className="flex flex-col gap-2">
+      {/* Host-level facts come first: on a serverless deploy these are the ones
+          that cost data (ephemeral disk) or a whole feature (no browser). */}
+      {host.warnings.map((w) => (
+        <ErrorNote key={w}>{`This host (${host.platform}): ${w}`}</ErrorNote>
+      ))}
       {notes.map((n) => (
         <InfoNote key={n}>{n}</InfoNote>
       ))}

@@ -141,18 +141,29 @@ vercel deploy --prod
 
 `vercel.json` sets `framework: nextjs`, `buildCommand: npm run build`, `installCommand: npm install`. No cron/edge config is required for the web tier.
 
+To sign in on a deployment that has no Supabase Auth yet, also set `VEYRA_ALLOW_LOCAL_AUTH=1`, `SESSION_SECRET`, and optionally `LOCAL_USER_EMAIL` / `LOCAL_USER_PASSWORD` (defaults `dev@veyra.local` / `veyra-local-dev`). This is a **demo posture**: local mode is a single shared identity, so remove it as soon as Supabase Auth is wired.
+
+**What the code does on a serverless host** (implemented in `src/lib/runtime.ts`, not advisory). When `VERCEL`/`VERCEL_ENV` is set — or `VEYRA_SERVERLESS=1` on any other platform:
+
+- the writable directory defaults to `/tmp/veyra` (`VEYRA_WRITABLE_DIR` overrides, e.g. a mounted volume). `process.cwd()` is read-only there, so the `.data/` default would fail with `EROFS` on the first write;
+- `browser.ts` refuses _before_ importing an engine, and `probeEngines()` reports all three engines unavailable with the reason — a scan therefore fails fast with a real message instead of importing a browser that can never start;
+- `next.config.mjs` excludes `@sparticuz/chromium` (75 MB of compressed browser) and `puppeteer-core` from the function trace. Verified against the build output: only a 217-byte externals shim remains in the `.nft.json` files;
+- `/api/health` and `/api/meta` return a `host` block (`platform`, `writableDir`, `ephemeralArtefacts`, `ephemeralDatabase`, `browserPossibleOnHost`) plus a `warnings` array, and the dashboard renders those warnings as alerts.
+
+**Ephemeral by nature.** `/tmp` belongs to one instance and is wiped between invocations, and different routes can land on different instances. A Vercel-only deployment is therefore a UI/API tier, **not** a system of record: projects, captures and exports disappear. Durable operation needs Supabase (database) _and_ a remote object store (`ROADMAP.md` item 5 — `storage.ts` has no remote adapter yet). Until both exist, the supported production shape is a container or VM with a volume (§4).
+
 **Serverless constraint that shapes the architecture:** a Vercel function cannot run a 40-page browser scan inside its duration limit, and the filesystem is read-only outside `/tmp`. That is why:
 
 - captures, comparisons, previews and exports run as **queued jobs**, and
 - a **separate worker** (Fly.io, Render, ECS, a small VPS) runs `workers/browser-worker.ts` with a writable volume and enough memory for Chromium.
 
-If you deploy the web tier to Vercel _without_ a worker, scans will enqueue and never execute. `/api/health` and the scan UI will show the queued state honestly — they will not pretend to have captured anything. The supported combinations are:
+If you deploy the web tier to Vercel _without_ a worker, discovery still runs (it is plain HTTP) but every capture task fails immediately with the no-browser reason, and the scan finishes `failed` with that in `errorSummary` and `notes`. Nothing is queued forever and nothing pretends to have captured. The supported combinations are:
 
-| Web                       | Worker                            | Verdict                              |
-| ------------------------- | --------------------------------- | ------------------------------------ |
-| Vercel                    | Fly/ECS/VPS container             | Recommended                          |
-| Single container (Docker) | same container (in-process queue) | Fine for one operator                |
-| Vercel                    | none                              | Scans queue forever — do not do this |
+| Web                       | Worker                            | Verdict                                                              |
+| ------------------------- | --------------------------------- | -------------------------------------------------------------------- |
+| Vercel                    | Fly/ECS/VPS container             | Recommended — once object storage is remote, too                     |
+| Single container (Docker) | same container (in-process queue) | Recommended today: writable disk, real browser, one system of record |
+| Vercel                    | none                              | UI/API demo only: scans fail fast with the reason, data is ephemeral |
 
 ### 5.3 Worker deployment (Fly.io example)
 
@@ -268,7 +279,7 @@ Rotation: `SESSION_SECRET` rotation invalidates local-mode sessions (users re-au
 | Job       | Steps                                                                                                                                                                                 | Gate                        |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
 | `quality` | `npm ci` → prettier check (advisory) → `eslint .` → `tsc --noEmit` → `npm audit --audit-level=high`                                                                                   | lint, types and audit block |
-| `test`    | `npm test` (189 tests) → `npm run build`                                                                                                                                              | blocks                      |
+| `test`    | `npm test` (200 tests) → `npm run build`                                                                                                                                              | blocks                      |
 | `browser` | install Chromium libs → build → start the app → wait for `/api/ready` → print engine availability → `npm run smoke` against the running server; uploads `.data/server.log` on failure | blocks                      |
 | `docker`  | build both images → run the web image → verify `/api/ready` responds                                                                                                                  | blocks                      |
 
@@ -361,7 +372,7 @@ Recorded because an undocumented gap reads as a claim:
 | Item                   | Status                  | Detail                                                                                                                                                                                                                                                                                                           |
 | ---------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Repository             | ✅ complete             | Web app, API, worker, scripts, migrations, tests, CI, Docker                                                                                                                                                                                                                                                     |
-| Automated tests        | ✅ 189 passing          | 13 files; `npm test`                                                                                                                                                                                                                                                                                             |
+| Automated tests        | ✅ 200 passing          | 14 files; `npm test`                                                                                                                                                                                                                                                                                             |
 | Type/lint gates        | ✅ clean                | `tsc --noEmit`, `eslint .`                                                                                                                                                                                                                                                                                       |
 | Supabase project       | ❌ **not attached**     | The organisation is on the free plan, which permits two active projects; both slots are occupied by other projects and `create_project` returns `400`. Pausing another project was explicitly declined. The schema, adapter and RLS policies are complete; attaching is an env change plus `npm run db:migrate`. |
 | Postgres verified live | ⚠️ not exercised        | `postgresStore()` is implemented and reviewed, but has not been run against a live Supabase instance in this environment. The file backend is what the tests and smoke run exercise.                                                                                                                             |

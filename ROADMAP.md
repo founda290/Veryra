@@ -23,7 +23,7 @@ Last updated: **2026-11-28**.
 
 | Phase                     | Status                                              | Evidence                                                                              |
 | ------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| 1 · Foundation            | ✅ Done                                             | 25 lib modules, `tsc --noEmit` clean, `eslint` clean                                  |
+| 1 · Foundation            | ✅ Done                                             | 26 lib modules, `tsc --noEmit` clean, `eslint` clean                                  |
 | 2 · Capture pipeline      | ⚠️ Implemented; no browser launches in this sandbox | `probeEngines()`, `npm run smoke` capture steps report SKIP/FAIL with the real reason |
 | 3 · Analysis & inspection | ✅ Done                                             | `tests/analysis.test.ts`, `tests/image.test.ts`, `tests/pipeline.test.ts`             |
 | 4 · Redesign lab          | ✅ Done                                             | 12 redesign tests in `tests/pipeline.test.ts`                                         |
@@ -31,7 +31,7 @@ Last updated: **2026-11-28**.
 | 6 · Exports & handoff     | ✅ Done                                             | 7 export tests incl. ZIP structure and failure honesty                                |
 | 7 · Production readiness  | ⚠️ Partial                                          | CI, Docker, migrations, docs written; **not deployed, no live Postgres**              |
 
-Totals today: 34 API routes · 19 pages · 25 lib modules · 22 components · 20 tables · 64 skills · 13 device presets · 14 operation types · **189 tests passing** · 14 engineering documents.
+Totals today: 34 API routes · 19 pages · 26 lib modules · 22 components · 20 tables · 64 skills · 13 device presets · 14 operation types · **200 tests passing** · 14 engineering documents.
 
 ---
 
