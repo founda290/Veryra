@@ -1,0 +1,42 @@
+import type { Metadata, Viewport } from 'next';
+import '@fontsource-variable/inter';
+import '@fontsource-variable/manrope';
+import '@fontsource-variable/jetbrains-mono';
+import './globals.css';
+import { ToastProvider } from '@/components/ui';
+
+export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'),
+  title: { default: 'Veyra — See deeper. Design better.', template: '%s · Veyra' },
+  description:
+    'Veyra turns any public website into a visual intelligence workspace: multi-device browser captures, section detection, measured design audits, an isolated redesign laboratory and exportable developer handoff.',
+  applicationName: 'Veyra',
+  keywords: ['website audit', 'design inspection', 'responsive screenshots', 'redesign', 'accessibility', 'design tokens'],
+  openGraph: {
+    title: 'Veyra — See deeper. Design better.',
+    description: 'Website intelligence, visual inspection and redesign studio.',
+    type: 'website',
+    siteName: 'Veyra',
+  },
+  robots: { index: true, follow: true },
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: '(prefers-color-scheme: dark)', color: '#101310' },
+    { media: '(prefers-color-scheme: light)', color: '#f6f7f4' },
+  ],
+  width: 'device-width',
+  initialScale: 1,
+  colorScheme: 'dark light',
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en" data-theme="dark" suppressHydrationWarning>
+      <body className="min-h-dvh bg-app antialiased">
+        <ToastProvider>{children}</ToastProvider>
+      </body>
+    </html>
+  );
+}

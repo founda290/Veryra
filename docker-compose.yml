@@ -1,0 +1,119 @@
+# ============================================================================
+# Local production-shaped topology: Postgres + Redis + web + worker.
+#
+#   cp .env.example .env            # then fill in the values you need
+#   docker compose up --build
+#   npm run db:migrate              # applies supabase/migrations to Postgres
+#   open http://localhost:3000
+#
+# This compose file runs real services. Without a Supabase project the app falls
+# back to the JSON file store (documented, not simulated); with POSTGRES_* and
+# SUPABASE_SERVICE_ROLE_KEY set it uses Postgres through the same Store interface.
+# ============================================================================
+name: veyra
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-veyra}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-veyra_local_only}
+      POSTGRES_DB: ${POSTGRES_DB:-veyra}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # Applied on first boot only; `npm run db:migrate` is the audited path.
+      - ./supabase/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-veyra} -d ${POSTGRES_DB:-veyra}']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    ports:
+      - '127.0.0.1:5432:5432'
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes', '--maxmemory', '256mb', '--maxmemory-policy', 'noeviction']
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    ports:
+      - '127.0.0.1:6379:6379'
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-veyra}:${POSTGRES_PASSWORD:-veyra_local_only}@postgres:5432/${POSTGRES_DB:-veyra}
+      REDIS_URL: redis://redis:6379
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      VEYRA_AI_PROVIDERS: ${VEYRA_AI_PROVIDERS:-}
+      OPENAI_COMPATIBLE_BASE_URL: ${OPENAI_COMPATIBLE_BASE_URL:-}
+      OPENAI_COMPATIBLE_API_KEY: ${OPENAI_COMPATIBLE_API_KEY:-}
+      VEYRA_LOG_LEVEL: ${VEYRA_LOG_LEVEL:-info}
+      MAX_PAGES_PER_SCAN: ${MAX_PAGES_PER_SCAN:-40}
+      MAX_CAPTURES_PER_SCAN: ${MAX_CAPTURES_PER_SCAN:-240}
+      MAX_ACTIVE_SCANS_PER_USER: ${MAX_ACTIVE_SCANS_PER_USER:-2}
+      SCREENSHOT_TTL_HOURS: ${SCREENSHOT_TTL_HOURS:-24}
+      EXPORT_TTL_HOURS: ${EXPORT_TTL_HOURS:-72}
+      # Local-mode auth is refused in production unless explicitly enabled.
+      VEYRA_ALLOW_LOCAL_AUTH: ${VEYRA_ALLOW_LOCAL_AUTH:-0}
+      LOCAL_USER_EMAIL: ${LOCAL_USER_EMAIL:-}
+      LOCAL_USER_PASSWORD: ${LOCAL_USER_PASSWORD:-}
+    volumes:
+      - veyra-data:/app/.data
+    ports:
+      - '3000:3000'
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-veyra}:${POSTGRES_PASSWORD:-veyra_local_only}@postgres:5432/${POSTGRES_DB:-veyra}
+      REDIS_URL: redis://redis:6379
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      VEYRA_AI_PROVIDERS: ${VEYRA_AI_PROVIDERS:-}
+      OPENAI_COMPATIBLE_BASE_URL: ${OPENAI_COMPATIBLE_BASE_URL:-}
+      OPENAI_COMPATIBLE_API_KEY: ${OPENAI_COMPATIBLE_API_KEY:-}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      VEYRA_LOG_LEVEL: ${VEYRA_LOG_LEVEL:-info}
+      MAINTENANCE_INTERVAL_MS: ${MAINTENANCE_INTERVAL_MS:-1800000}
+    volumes:
+      - veyra-data:/app/.data
+    # Browser renders are memory hungry; cap them so the OOM killer does not
+    # take the whole node down mid-capture.
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+
+volumes:
+  postgres-data:
+  redis-data:
+  veyra-data:
