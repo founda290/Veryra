@@ -4,6 +4,7 @@
 import type { DevicePreset } from './devices';
 import type { BrowserEngine } from './types';
 import { logger } from './logger';
+import { isServerless, NO_BROWSER_MESSAGE } from './runtime';
 
 export interface EngineProbe {
   engine: BrowserEngine;
@@ -17,6 +18,12 @@ let browserPromise: Promise<unknown> | null = null;
 async function getBrowser(): Promise<unknown> {
   if (browserPromise) return browserPromise;
   browserPromise = (async () => {
+    // A serverless function cannot run a browser: no long-lived process, no
+    // writable root for the ~300 MB browser, and a request timeout far shorter
+    // than a full-page capture. Fail with the reason instead of importing the
+    // engine and dying obscurely (or shipping 60 MB of browser into a function
+    // that can never use it — see outputFileTracingExcludes in next.config.mjs).
+    if (isServerless()) throw new Error(NO_BROWSER_MESSAGE);
     const chromium = (await import('@sparticuz/chromium')).default;
     const puppeteer = (await import('puppeteer-core')).default;
     if (!chromiumExe) chromiumExe = await chromium.executablePath();
@@ -32,6 +39,12 @@ async function getBrowser(): Promise<unknown> {
 
 export async function probeEngines(): Promise<EngineProbe[]> {
   const probes: EngineProbe[] = [];
+  if (isServerless()) {
+    probes.push({ engine: 'chromium', available: false, detail: NO_BROWSER_MESSAGE });
+    probes.push({ engine: 'firefox', available: false, detail: NO_BROWSER_MESSAGE });
+    probes.push({ engine: 'webkit', available: false, detail: NO_BROWSER_MESSAGE });
+    return probes;
+  }
   try {
     const browser = (await getBrowser()) as { version: () => string };
     probes.push({ engine: 'chromium', available: true, detail: `Chromium ${browser.version()}` });

@@ -84,7 +84,7 @@ npm run db:migrate             # applies supabase/migrations
 
 What is implemented and verified:
 
-- **34 API routes**, **19 pages**, **25 server modules**, **22 React components**, **189 automated tests** passing (`npm test`, ~4 s), `tsc --noEmit` and `eslint .` clean.
+- **34 API routes**, **19 pages**, **26 server modules**, **22 React components**, **200 automated tests** passing (`npm test`, ~4 s), `tsc --noEmit` and `eslint .` clean.
 - The app runs end to end in this sandbox: local sign-in, project creation, scan orchestration, discovery, queueing, auditing, exports and the assistant were all exercised against a live `next dev` server over HTTP.
 - Capture is implemented with a real browser (`@sparticuz/chromium` + `puppeteer-core`) — but see the Chromium row below: in _this_ sandbox the browser binary does not start, so captures fail loudly and honestly rather than being simulated.
 - Audit, comparison, redesign, export and retention paths covered by integration tests that run the real modules against a real store and real image processing (sharp).
@@ -144,12 +144,12 @@ src/
     auth/callback/     Supabase code exchange
     layout.tsx         fonts, theme, toast provider
   components/          22 components (viewer, compare slider, chat, workspaces, UI kit)
-  lib/                 25 server modules (domain logic; no React)
+  lib/                 26 server modules (domain logic; no React)
   proxy.ts             session refresh + protected-route redirects (Next 16 `proxy` convention)
 supabase/migrations/   0001_init.sql — 20 tables, RLS, indexes, triggers
 scripts/               migrate.ts · seed.ts · smoke.ts
 workers/               browser-worker.ts
-tests/                 13 files, 189 tests
+tests/                 14 files, 200 tests
 *.md                   the 14 engineering documents listed below
 ```
 
@@ -179,7 +179,7 @@ npm run build        # production build
 npm start            # serve the build
 npm run lint         # eslint
 npm run typecheck    # tsc --noEmit
-npm test             # vitest run (189 tests)
+npm test             # vitest run (200 tests)
 npm run test:coverage
 npm run format       # prettier --write
 npm run worker       # standalone queue/browser worker
@@ -230,7 +230,7 @@ Summary — full detail in [SECURITY.md](SECURITY.md):
 ## Testing
 
 ```bash
-npm test        # 13 files · 189 tests · ~4s
+npm test        # 14 files · 200 tests · ~4s
 npm run smoke   # end-to-end against a running instance
 ```
 

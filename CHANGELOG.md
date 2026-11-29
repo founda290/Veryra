@@ -84,6 +84,13 @@ First complete implementation of the specification: scan → capture → measure
 - Dependency-free UI kit (20 pieces), ~40 inline icons, command palette (⌘K), toasts, promise-based confirm dialogs, dark and light themes from complete token sets.
 - Self-hosted variable fonts (Inter, Manrope, JetBrains Mono) under a CSP with no third-party origins.
 
+**Serverless honesty**
+
+- `src/lib/runtime.ts`: host detection (`isVercel()`, `isServerless()`, `writableDir()`), moving the writable default to `/tmp/veyra` where `process.cwd()` is read-only, overridable with `VEYRA_WRITABLE_DIR` or forced with `VEYRA_SERVERLESS=1`.
+- `browser.ts` refuses to import an engine on a serverless host and reports the reason through `probeEngines()`, so scans fail fast with a real message instead of importing a browser that can never start.
+- `next.config.mjs` excludes `@sparticuz/chromium` (75 MB) and `puppeteer-core` from Vercel function traces; only a 217-byte externals shim remains in the build output.
+- `/api/health` and `/api/meta` return a `host` block and a `warnings` array, and the dashboard renders those warnings as alerts — ephemeral persistence is visible in the product, not only in the docs.
+
 **Operations**
 
 - `Dockerfile` (standalone web image, real Chromium libraries, non-root, tini, healthcheck) and `Dockerfile.worker`; `docker-compose.yml` with Postgres, Redis, web and worker plus memory caps.
@@ -94,7 +101,7 @@ First complete implementation of the specification: scan → capture → measure
 
 **Testing and documentation**
 
-- 189 tests across 13 files (~4 s): operations and CSS injection, the full pipeline (audit → comparison → redesign → exports → retention), image processing, SSRF, auth, URL handling, the assistant parser, markdown escaping, devices and skills, the file store, analysis, logging and the queue.
+- 200 tests across 14 files (~4 s): operations and CSS injection, the full pipeline (audit → comparison → redesign → exports → retention), image processing, SSRF, auth, URL handling, the assistant parser, markdown escaping, devices and skills, the file store, analysis, logging and the queue.
 - 14 engineering documents: README, ARCHITECTURE, DATABASE, SECURITY, BROWSER-ENGINE, AI-ORCHESTRATION, API, SCALING, DEPLOYMENT, TESTING, DESIGN-SYSTEM, CONTRIBUTING, ROADMAP, CHANGELOG.
 
 ### Fixed

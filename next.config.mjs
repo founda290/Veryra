@@ -34,6 +34,21 @@ const nextConfig = {
         .filter(Boolean)
     : ['*.e2b.app', 'localhost', '127.0.0.1'],
   serverExternalPackages: ['@sparticuz/chromium', 'puppeteer-core', 'sharp', 'pdfkit'],
+  // On Vercel the browser cannot run at all (src/lib/browser.ts refuses before
+  // importing it), so shipping ~60 MB of compressed Chromium and puppeteer-core
+  // into every function would only risk the platform's function-size limit.
+  // Containers and VMs keep the full trace — the worker needs those packages.
+  ...(process.env.VERCEL
+    ? {
+        outputFileTracingExcludes: {
+          // Turbopack records externals under hashed package names
+          // (`puppeteer-core-3cc12a7b2479c6f0`), so the patterns cover both the
+          // plain and the aliased directory, and the bare entry as well as its
+          // contents.
+          '**': ['node_modules/@sparticuz/**', 'node_modules/puppeteer-core*', 'node_modules/puppeteer-core*/**'],
+        },
+      }
+    : {}),
   output: process.env.VEYRA_OUTPUT_STANDALONE === '1' ? 'standalone' : undefined,
   async headers() {
     return [

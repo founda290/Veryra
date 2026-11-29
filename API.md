@@ -106,6 +106,8 @@ Clears the local cookie and calls `supabase.auth.signOut()` in Supabase mode. `2
   "auth": { "supabaseConfigured": false, "localAuthAllowed": true, "mode": "local" },
   "store": { "backend": "file" },
   "ai": { "configured": false, "providers": [], "routing": { … } },
+  "host": { "platform": "node", "writableDir": "/app/.data", "ephemeralArtefacts": false, "ephemeralDatabase": false, "browserPossibleOnHost": true, "warnings": [] },
+  "warnings": [],
   "queue": { "maxConcurrency": 2, "running": 0, "waiting": 0, "inFlight": 0, "redisConfigured": false, "mode": "in-process" },
   "usage": { "requests": 0, "units": 0, "estimatedCost": 0 }
 }

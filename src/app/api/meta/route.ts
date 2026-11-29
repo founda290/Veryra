@@ -8,6 +8,7 @@ import { queueStats } from '@/lib/queue';
 import { MAX_PAGES_PER_SCAN, MAX_CAPTURES_PER_SCAN, MAX_ACTIVE_SCANS_PER_USER, TEMP_TTL_HOURS } from '@/lib/scanner';
 import { EXPORT_TTL_HOURS } from '@/lib/exports';
 import { getStore, supabaseConfigured } from '@/lib/store';
+import { hostInfo } from '@/lib/runtime';
 import { supabaseAuthConfigured, localAuthAllowed } from '@/lib/auth';
 import { json, serverError } from '@/lib/api';
 
@@ -57,6 +58,7 @@ export async function GET(request: Request) {
       })),
       system: {
         store: store.backend,
+        host: hostInfo(store.backend),
         supabaseConfigured: supabaseConfigured(),
         auth: supabaseAuthConfigured() ? 'supabase' : localAuthAllowed() ? 'local' : 'none',
         queue: { ...queueStats(), mode: queueStats().redisConfigured ? 'redis' : 'in-process' },

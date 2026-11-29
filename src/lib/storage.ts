@@ -1,5 +1,6 @@
 // Object storage: local filesystem, rooted at VEYRA_STORAGE_DIR (default
-// .data/storage). This is the *only* backend implemented — there is no S3/R2/
+// .data/storage, or /tmp/veyra/storage on a serverless host where the working
+// directory is read-only). This is the *only* backend implemented — there is no S3/R2/
 // Supabase Storage adapter yet, which is why a serverless or multi-replica
 // deployment needs one first (ROADMAP.md, DEPLOYMENT.md §13).
 // Keys are internal, but every access is confined to the storage root so a
@@ -7,10 +8,11 @@
 import { promises as fs } from 'node:fs';
 import type { Dirent } from 'node:fs';
 import path from 'node:path';
+import { writableDir } from './runtime';
 import crypto from 'node:crypto';
 
 export function storageRoot(): string {
-  return process.env.VEYRA_STORAGE_DIR || path.join(process.cwd(), '.data', 'storage');
+  return process.env.VEYRA_STORAGE_DIR || path.join(writableDir(), 'storage');
 }
 
 /** Resolve a key inside the storage root, refusing traversal and absolute paths. */
