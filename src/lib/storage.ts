@@ -1,4 +1,7 @@
-// Object storage abstraction: local filesystem (dev) / Supabase Storage (prod).
+// Object storage: local filesystem, rooted at VEYRA_STORAGE_DIR (default
+// .data/storage). This is the *only* backend implemented — there is no S3/R2/
+// Supabase Storage adapter yet, which is why a serverless or multi-replica
+// deployment needs one first (ROADMAP.md, DEPLOYMENT.md §13).
 // Keys are internal, but every access is confined to the storage root so a
 // poisoned key can never read or write outside it.
 import { promises as fs } from 'node:fs';
