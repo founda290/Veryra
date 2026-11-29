@@ -109,6 +109,8 @@ The dependency direction is one-way: `components → app/api → lib → (store|
 
 **Styling.** Tokens, not literals. Component classes from `globals.css` before new utility soup. See DESIGN-SYSTEM.md §15.
 
+**`next-env.d.ts`.** Next rewrites this file to point at whichever type directory it last generated: `next build` writes `.next/types/…`, `next dev` writes `.next/dev/types/…`. The committed version is the **build** one; do not commit the dev rewrite (`git checkout next-env.d.ts` after a dev session). `npm run typegen` regenerates route types without a full build, and CI runs it before `tsc --noEmit`.
+
 **Formatting.** Prettier is advisory in CI (`format:check` continues on error) because a formatting-only failure should not block a correctness fix; run `npm run format` before pushing anyway.
 
 ---
