@@ -1,0 +1,223 @@
+// Job queue.
+// Production: Redis + BullMQ (see docker-compose.yml, workers/browser-worker.ts).
+// Default: in-process queue with the same job contract — concurrency-limited,
+// retry with exponential backoff + jitter, idempotency keys, dead-letter state.
+// The in-process queue is real (jobs execute asynchronously); it is not a mock.
+import { getStore, uid, nowIso } from './store';
+import { logger } from './logger';
+import type { JobRecord } from './types';
+
+export type JobType =
+  | 'scan-discovery'
+  | 'page-capture'
+  | 'section-extraction'
+  | 'image-processing'
+  | 'visual-comparison'
+  | 'ai-analysis'
+  | 'design-preview'
+  | 'export-generation';
+
+const MAX_CONCURRENCY = Number(process.env.WORKER_CONCURRENCY || 2);
+// Retry backoff is exponential from RETRY_BASE_MS, capped at RETRY_MAX_MS, plus
+// jitter so a burst of failures does not retry in lockstep. Both are tunable so
+// an operator (or a test run) can shorten the ladder.
+const RETRY_BASE_MS = Number(process.env.QUEUE_RETRY_BASE_MS || 1000);
+const RETRY_MAX_MS = Number(process.env.QUEUE_RETRY_MAX_MS || 30_000);
+let running = 0;
+const waiters: (() => void)[] = [];
+
+/**
+ * Jobs start in the background (`enqueueJob` returns as soon as the row is
+ * queued), so the process needs a way to know when that work has settled.
+ * Every background execution — including a scheduled retry — is registered
+ * here; `waitForQueueIdle()` awaits the registry and `queueStats()` reports it.
+ */
+const inFlight = new Set<Promise<void>>();
+
+function track(p: Promise<void>): void {
+  inFlight.add(p);
+  void p.then(
+    () => inFlight.delete(p),
+    () => inFlight.delete(p),
+  );
+}
+
+/**
+ * Resolves once no background job (and no pending retry timer) is running.
+ * Returns false if `timeoutMs` elapsed first, so callers can decide whether to
+ * log, drain harder, or exit non-zero instead of hanging.
+ */
+export async function waitForQueueIdle(timeoutMs = 30_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (inFlight.size > 0) {
+    if (Date.now() >= deadline) {
+      logger.warn('queue', 'waitForQueueIdle timed out', { stillRunning: inFlight.size, timeoutMs });
+      return false;
+    }
+    await Promise.race([Promise.allSettled([...inFlight]), new Promise((resolve) => setTimeout(resolve, 25))]);
+  }
+  return true;
+}
+
+export async function enqueueJob(input: {
+  type: JobType;
+  ownerId: string;
+  projectId: string;
+  scanId?: string | null;
+  payload: Record<string, unknown>;
+  priority?: number;
+  maxAttempts?: number;
+  idempotencyKey?: string;
+}): Promise<JobRecord> {
+  const store = getStore();
+  const key = input.idempotencyKey ?? uid();
+
+  // Idempotency: the same logical job is never queued twice. The database
+  // enforces a unique key, so without this check a duplicate request would
+  // surface as a constraint violation instead of a no-op.
+  if (input.idempotencyKey) {
+    const existing = await store.findJobByIdempotencyKey(input.idempotencyKey);
+    if (existing) {
+      if (existing.status === 'queued' || existing.status === 'processing') {
+        logger.info('queue', 'duplicate job ignored (already in flight)', { jobId: existing.id, type: existing.type, key });
+        return existing;
+      }
+      if (existing.status === 'completed') {
+        logger.info('queue', 'duplicate job ignored (already completed)', { jobId: existing.id, type: existing.type, key });
+        return existing;
+      }
+      // failed / dead → retry the same logical job rather than creating a twin.
+      const retry: JobRecord = {
+        ...existing,
+        status: 'queued',
+        attempts: 0,
+        error: null,
+        payload: input.payload,
+        priority: input.priority ?? existing.priority,
+        maxAttempts: input.maxAttempts ?? existing.maxAttempts,
+        updatedAt: nowIso(),
+      };
+      await store.updateJob(retry);
+      logger.info('queue', 'dead/failed job re-queued', { jobId: retry.id, type: retry.type, key, previousStatus: existing.status });
+      track(runJob(retry.id));
+      return retry;
+    }
+  }
+
+  const job: JobRecord = {
+    id: uid(),
+    type: input.type,
+    ownerId: input.ownerId,
+    projectId: input.projectId,
+    scanId: input.scanId ?? null,
+    priority: input.priority ?? 5,
+    attempts: 0,
+    maxAttempts: input.maxAttempts ?? 3,
+    status: 'queued',
+    idempotencyKey: key,
+    payload: input.payload,
+    createdAt: nowIso(),
+    updatedAt: nowIso(),
+    error: null,
+  };
+  await store.addJob(job);
+  logger.info('queue', 'job enqueued', { jobId: job.id, type: job.type });
+  track(runJob(job.id));
+  return job;
+}
+
+async function acquire(): Promise<void> {
+  if (running < MAX_CONCURRENCY) {
+    running++;
+    return;
+  }
+  await new Promise<void>((resolve) => waiters.push(resolve));
+  running++;
+}
+function release() {
+  running--;
+  const next = waiters.shift();
+  if (next) next();
+}
+
+/**
+ * Executes one job. `runJob` never rejects: it is started in the background by
+ * `enqueueJob` and by the worker's retry timer, so a throw here would surface
+ * as an unhandled rejection and take the process down. Persistence failures on
+ * the error path are logged and swallowed for the same reason.
+ */
+export async function runJob(jobId: string): Promise<void> {
+  const store = getStore();
+  let job: JobRecord | null = null;
+  try {
+    job = await store.getJob(jobId);
+  } catch (e) {
+    logger.error('queue', 'could not read job', { jobId, error: e instanceof Error ? e.message : String(e) });
+    return;
+  }
+  if (!job || job.status === 'completed' || job.status === 'dead') return;
+  await acquire();
+  try {
+    job.status = 'processing';
+    job.attempts++;
+    job.updatedAt = nowIso();
+    await store.updateJob(job);
+    // Lazy import to avoid cycles.
+    const { executeJob } = await import('./scanner');
+    await executeJob(job);
+    job.status = 'completed';
+    job.error = null;
+    job.updatedAt = nowIso();
+    await store.updateJob(job);
+    logger.info('queue', 'job completed', { jobId: job.id, type: job.type, attempts: job.attempts });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    job.error = msg;
+    job.updatedAt = nowIso();
+    if (job.attempts < job.maxAttempts) {
+      job.status = 'queued';
+      const backoff = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** job.attempts) + Math.floor(Math.random() * Math.min(500, RETRY_BASE_MS));
+      try {
+        await store.updateJob(job);
+      } catch (writeError) {
+        logger.error('queue', 'could not persist retry state', {
+          jobId: job.id,
+          error: writeError instanceof Error ? writeError.message : String(writeError),
+        });
+      }
+      logger.warn('queue', 'job retry scheduled', { jobId: job.id, attempts: job.attempts, backoffMs: backoff });
+      const target = job.id;
+      track(
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(() => {
+            void runJob(target).then(resolve, resolve);
+          }, backoff);
+          timer.unref?.();
+        }),
+      );
+    } else {
+      job.status = 'dead';
+      try {
+        await store.updateJob(job);
+      } catch (writeError) {
+        logger.error('queue', 'could not persist dead-letter state', {
+          jobId: job.id,
+          error: writeError instanceof Error ? writeError.message : String(writeError),
+        });
+      }
+      logger.error('queue', 'job dead-lettered', { jobId: job.id, type: job.type, error: msg });
+    }
+  } finally {
+    release();
+  }
+}
+
+export function queueStats() {
+  return {
+    maxConcurrency: MAX_CONCURRENCY,
+    running,
+    waiting: waiters.length,
+    inFlight: inFlight.size,
+    redisConfigured: Boolean(process.env.REDIS_URL),
+  };
+}

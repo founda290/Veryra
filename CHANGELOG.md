@@ -1,0 +1,146 @@
+# Changelog
+
+All notable changes to Veyra. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project uses semantic versions.
+
+Entries record what changed **and** what is still not true, because a changelog that only lists successes is marketing.
+
+---
+
+## [1.0.0] — 2026-11-28
+
+First complete implementation of the specification: scan → capture → measure → audit → inspect → redesign → export, with the security, testing, deployment and documentation surface around it.
+
+### Added
+
+**Capture pipeline**
+
+- Website discovery from the seed URL, `robots.txt`, XML sitemaps (including sitemap indexes) and same-origin internal links, bounded by max pages (40), max depth (6), exclusion patterns and asset filtering.
+- Real Chromium capture via `puppeteer-core` + `@sparticuz/chromium`: 13 device presets across desktop, tablet and mobile with true scale factors, mobile/touch flags and user agents; `full-page` and `viewport` capture types; `domcontentloaded` / `load` / `networkidle2` readiness plus a configurable settle delay and a scroll pass for lazy-loaded content.
+- Capture-task expansion (pages × devices × engines × capture types) capped at 240 tasks per scan, with `limitReached` and an explanatory note when a ceiling is hit.
+- Section detection with bounding boxes and per-section confidence; measured design profile (typography, palette, spacing, layout, accessibility signals, extracted tokens); HTML snapshot stored for previews.
+- **Partial-capture detection** — the document height is measured and compared against the PNG header height, so a truncated render is reported as partial with both numbers rather than presented as complete.
+- Per-page recapture endpoint creating real tasks and refusing to exceed the scan's capture ceiling.
+
+**Queue and worker**
+
+- Eight job types (`scan-discovery`, `page-capture`, `section-extraction`, `image-processing`, `visual-comparison`, `ai-analysis`, `design-preview`, `export-generation`) behind one `executeJob` dispatch.
+- Priority ordering, concurrency gate, exponential backoff with jitter, `maxAttempts`, dead-lettering with the last error preserved.
+- **Enforced idempotency keys** — a duplicate enqueue returns the in-flight or completed job, and re-queues a dead one instead of violating the unique constraint.
+- Standalone worker (`workers/browser-worker.ts`) with job claiming, engine probing at boot, heartbeat, scheduled retention purge and a graceful 30 s drain on SIGTERM.
+- **Tracked background execution** — every job `enqueueJob` starts, and every retry it schedules, is registered in an in-flight set. `waitForQueueIdle(timeoutMs)` awaits it (returning `false` on timeout instead of hanging) and `queueStats()` reports `inFlight`, so shutdown paths, scripts and tests can drain rather than race live work. `runJob` never rejects: a store failure on the error path is logged, not turned into an unhandled rejection that would take the process down.
+- Tunable retry ladder: `QUEUE_RETRY_BASE_MS` (default 1000) and `QUEUE_RETRY_MAX_MS` (default 30000), exponential with jitter scaled to the base.
+
+**Analysis and inspection**
+
+- Full CSS colour parser (hex 3/4/6/8, `rgb()/rgba()`, `hsl()/hsla()`, named colours, keywords) with out-of-range rejection, and WCAG 2.2 contrast ratios.
+- Deterministic audit over the measured profile producing findings with evidence, priority, affected devices, confidence, a `measured`/`estimated` basis and an implementation hint; optional AI narrative recorded via `aiEnhanced`/`aiModel`.
+- Inspect workspace: filters, zoom viewer (0.15–6×, fit and 1:1), section overlays with confidence, isolate mode, manual region cropping in CSS pixels, format conversion, filmstrip and grid modes.
+- Pixel comparison producing heatmap, overlay and side-by-side artefacts, mask regions for dynamic content, dimension-mismatch and tolerance disclosure, plus 80px vertical band analysis for layout-shift localisation.
+- Findings review workflow (`open`/`accepted`/`rejected`/`dismissed`/`revisited`) with bulk actions and counts by priority, category and status.
+
+**Redesign lab**
+
+- Isolated variations rendered from the stored HTML snapshot with generated CSS overrides; the live site is never contacted.
+- 10 style operations plus 4 control operations, all schema-validated: closed vocabulary, conservative target pattern, parsed colours, font allowlist, numeric ranges, and structural validation of free-text CSS values.
+- Ordered history with an undo pointer: undo, redo, restore-to-revision; applying after an undo discards the redo branch.
+- Design tokens derived from applied operations; a `text/css` endpoint serving exactly what the preview injects.
+- Rule-based directions derived from the measured profile, labelled rule-based and never as AI.
+- **Stale-render protection** — a preview job re-reads the variation before writing back, so an edit made during a render is never rolled back and a stale preview is never marked current.
+- Before/after compare slider (pointer and keyboard), zoom mode, device selection, on-demand re-render.
+
+**AI orchestration**
+
+- Provider-agnostic gateway for any OpenAI-compatible endpoint; capability-based routing for `vision`/`text`/`structured`/`specialised`; per-provider circuit breaker; retries; timeouts; `AiUnavailableError` surfaced as `503` with `code: "ai-unavailable"`.
+- Structured operation output validated by the same schema as manual edits, with rejections returned per operation.
+- 64 internal skills (MIT) recording purpose, guidance, keywords, supported tasks, dependencies and limitations; external skills gated behind an inspection record and never merged into system instructions.
+- Deterministic fallback parser covering colour, typography, size, whitespace, header height in both word orders, radius, premium/dark briefs, container width, alignment and undo/redo — with a clarification listing supported phrasings when it cannot map an instruction.
+- Per-call usage accounting with tokens and estimated cost; engine disclosure in every reply and in message metadata.
+
+**Exports**
+
+- Markdown handoff, JSON design tokens, CSS variables + variation overrides, PDF report, PNG/JPEG/WebP/AVIF images (single or ZIP set), and a ZIP coding-agent handoff with agent-specific briefs for generic, OpenCode, Codex CLI and Claude Code.
+- Background generation with `pending → ready | failed`, verbatim failure reasons, 72h TTL, `409` while pending and `410 Gone` after expiry.
+- Ground rules embedded in every handoff: the original site was never modified, and no repository paths are asserted.
+
+**API, auth and governance**
+
+- 34 route handlers with a uniform contract: auth gate, server-side ownership resolution, `404` for foreign resources, size-limited JSON parsing, structured errors, audit-log rows for mutations.
+- Supabase-first authentication (`@supabase/ssr`) with sign-up, email verification callback (same-origin redirects only), request-proxy session refresh, and a local HMAC-cookie mode refused in production unless `VEYRA_ALLOW_LOCAL_AUTH=1` and requiring `SESSION_SECRET`.
+- Rate limits per identity and action, scan backpressure (`429` + `code: "backpressure"`), and resource ceilings on pages, captures, devices, engines, masks, screenshots per export, body size and image dimensions.
+- SSRF policy covering IPv4 and IPv6 ranges, IPv4-embedded IPv6 (mapped, 6to4, Teredo, NAT64), cloud-metadata hostnames, internal name suffixes, non-standard ports and embedded credentials, re-validated per redirect hop and immediately before navigation.
+- Retention: temporary captures with a 24h TTL purged together with their objects; explicit save consent copying to a permanent prefix; export expiry.
+
+**Persistence**
+
+- `Store` interface with two backends — `postgresStore()` (Supabase service role, snake_case mapping, JSONB columns) and `fileStore()` (atomic write-then-rename, serialised write chain, per-load fresh shape, and every record deep-cloned across the boundary so a caller can never mutate persisted state through a reference it was handed).
+- `supabase/migrations/0001_init.sql`: 20 tables, RLS with `using` and `with check` on every table, check constraints mirroring the code's unions, 20+ indexes matched to real query shapes, `set_updated_at()` trigger and `purge_expired_screenshots()`.
+- Idempotent migration runner with Management-API and `psql` paths, a `schema_migrations` ledger and `--status`/`--file`/`--force`.
+- Object storage confined to its root (absolute paths and traversal rejected), atomic writes, SHA-256 checksums and prefix deletion.
+
+**Interface**
+
+- Public marketing site (landing, features, how-it-works, security, pricing), login, and an authenticated shell with dashboard, projects, project overview, scan, pages, inspect, audit, redesign, exports, settings and usage screens.
+- In-app `/docs` rendering these documents from the repository through an allowlist, with a TOC rail, pagination and an honest "not written yet" state for a missing file.
+- Dependency-free UI kit (20 pieces), ~40 inline icons, command palette (⌘K), toasts, promise-based confirm dialogs, dark and light themes from complete token sets.
+- Self-hosted variable fonts (Inter, Manrope, JetBrains Mono) under a CSP with no third-party origins.
+
+**Operations**
+
+- `Dockerfile` (standalone web image, real Chromium libraries, non-root, tini, healthcheck) and `Dockerfile.worker`; `docker-compose.yml` with Postgres, Redis, web and worker plus memory caps.
+- `.github/workflows/ci.yml`: quality (lint, types, audit) → tests + build → a real-Chromium job that boots the app and runs the smoke test → container builds with a readiness check.
+- `/api/health` with per-dependency checks and timings (including `queue.inFlight`), `/api/ready`, `x-request-id` correlation, structured JSON logs with redaction, and `POST /api/admin/maintenance` gated by token or admin email.
+- Migrated to the Next.js 16 request-proxy convention: `src/middleware.ts` → `src/proxy.ts` exporting `proxy` (the `middleware` name is deprecated and warns on every boot). Redirect responses now carry `x-request-id` too, so bounced and unauthenticated requests stay traceable. `Strict-Transport-Security` and the immutable `/_next/static` cache header are production-only — HSTS is meaningless on a plain-HTTP dev server, and overriding Next's own dev cache headers breaks HMR asset reloading.
+- `scripts/smoke.ts`: an end-to-end test that serves its own fixture site and reports PASS/FAIL/SKIP with a reason per step.
+
+**Testing and documentation**
+
+- 189 tests across 13 files (~4 s): operations and CSS injection, the full pipeline (audit → comparison → redesign → exports → retention), image processing, SSRF, auth, URL handling, the assistant parser, markdown escaping, devices and skills, the file store, analysis, logging and the queue.
+- 14 engineering documents: README, ARCHITECTURE, DATABASE, SECURITY, BROWSER-ENGINE, AI-ORCHESTRATION, API, SCALING, DEPLOYMENT, TESTING, DESIGN-SYSTEM, CONTRIBUTING, ROADMAP, CHANGELOG.
+
+### Fixed
+
+Defects found while writing the test suite, each fixed in `src/lib` rather than accommodated in a test (full list with context in TESTING.md §10):
+
+- Public IPv6 addresses were blocked: `isBlockedIp` split on `.` and returned `true` for any IPv6 literal, refusing every IPv6-only host. Now parses IPv6 properly, including IPv4-embedded forms.
+- `isSameOrigin` ignored the scheme, so `https://` and `http://` on one host compared equal and a crawl could silently downgrade. Now compares `URL.origin`.
+- URLs with embedded credentials passed validation, because `normalizeUrl` stripped `user:pass@` before the check ran. Validation now inspects the raw URL first.
+- Contrast analysis never ran on hex colours: `luminance()` parsed only `rgb()`, while profiles store hex, so every contrast check returned `null` and the audit silently lost a real measured finding.
+- The file store shared mutable arrays: the empty-database template was a module constant spread into each cache, so rows leaked across resets and data files.
+- A background preview render wrote back the variation it had read at start, rolling back `undoPointer`, `revision` and tokens if the operator edited during the render.
+- `enqueueJob` stored idempotency keys but never checked them, so a duplicate request hit the unique constraint and surfaced as a 500.
+- Rule-based directions emitted `fontWeight: 650`, which the schema rejects, and generation swallowed the rejection.
+- Control operations (`undo_change` and friends) reported "must include at least one change" instead of naming the dedicated endpoint.
+- `cropRegion` threw `extract_area: bad extract area` on section boxes that overran the capture — a routine case that failed whole extraction jobs. Now clamps, logs the clamp, and rejects zero/non-finite regions with a clear message.
+- `partial` was hardcoded `false` while the schema, API and UI all supported it; detection is now real.
+- The local parser missed one word order ("make the header taller" produced nothing while "make the navbar shorter" worked).
+- The worker wrote a `succeeded` status that the database check constraint (`queued|processing|completed|failed|dead`) would reject.
+- `storage.purgeExpired()` was a no-op returning `0`; removed in favour of the real `purgeTemporaryAssets()` plus a working `deletePrefix()`.
+- The `screenshots_owner_all` RLS policy carried a second branch comparing `projects.id = scan_id`, which could never match; removed, leaving one correct rule.
+- The file store returned its own records by reference, so an asynchronously running job could rewrite a snapshot a request handler had already returned (a re-queued job was observed with `attempts: 1` before the caller read it). Readers and writers now cross a deep-cloning boundary.
+- A client component imported the image-format list from `src/lib/image.ts`, pulling `sharp` (and `fs` + `child_process` through `detect-libc`) into the browser bundle. `next dev` tolerated it; `next build` failed with two `Module not found` errors. The vocabulary now lives in `types.ts`, `image.ts` re-exports it for server callers, and CONTRIBUTING.md §4 records the client-safe module rule.
+- Runtime-configurable filesystem paths (`VEYRA_DATA_FILE`, `VEYRA_STORAGE_DIR`, the docs root) made Turbopack trace the entire project into the server output — five build warnings and a real deploy-size/source-leak risk. Each call site is now opted out with `/* turbopackIgnore: true */`; `resolveKey()` and the docs allowlist remain the actual guards.
+- A `Cache-Control` override for `/_next/static` duplicated what Next.js already sets (`public, max-age=31536000, immutable`) and made Next warn about broken dev behaviour on every `dev` and `build` run. Removed.
+- Background jobs were fire-and-forget with no way to await them: test teardown deleted the store out from under a live job (`ENOTEMPTY`), and a failing store write on the retry path became an unhandled rejection. Fixed by the in-flight registry, `waitForQueueIdle()` and a non-throwing `runJob` — the suite went from intermittently red to 12 consecutive clean runs.
+
+### Security
+
+- CSP with `script-src 'self'`, no third-party origins, HSTS, `nosniff`, referrer and permissions policies, COOP/CORP same-origin.
+- Framing locked to `frame-ancestors 'self'` + `X-Frame-Options: SAMEORIGIN` in production; relaxed in development only, because the app is routinely viewed through a local proxy or editor preview iframe (documented in SECURITY.md §9).
+- Artefact routes serve `private, no-store` with `X-Robots-Tag: noindex, nofollow` and an owner check before the first byte.
+- Log redaction by field name and by credential-shaped values; `/settings` renders secrets as `set (redacted)`.
+- CSS-injection hardening on free-text operation values (statement separators, block delimiters, comments, `@`-rules, `expression()`, `javascript:`, `data:text/html`, non-http `url()`).
+- Markdown renderer escapes by construction and refuses `javascript:`/`data:` link targets.
+
+### Known limitations in this release
+
+Recorded here so the release is not read as more complete than it is:
+
+- **No Supabase project is attached** — the organisation's free plan allows two active projects and both slots are occupied; `create_project` returns `400`. The file store is the active backend. The Postgres schema, adapter and RLS policies are complete but **have not been exercised against a live database**.
+- **Not deployed** — no Vercel project and no hosted worker exist for this repository; CI is written but has not run.
+- **No AI provider is configured** in the development environment, so the model path is schema-tested and smoke-skipped rather than executed; the assistant runs on the deterministic parser and discloses it.
+- **No browser launches in the development sandbox** — the `@sparticuz/chromium` binary dies on start (SIGBUS, empty stderr) and Playwright's download host is outside the egress allowlist; real NSS/NSPR libraries are absent and stubbing them does not help. Verified live rather than assumed: a scan of `https://example.com/` ran discovery, queued 4 capture tasks and finished `failed` with `errorSummary: "1 of 1 page(s) failed: https://example.com/ (capture-error)"`. Firefox and WebKit additionally report `available: false` with a reason. The published container images install genuine browser libraries (`Dockerfile`, `Dockerfile.worker`) and CI has a real-Chromium job, so this is an environment limit, not a code path that was skipped.
+- **Rate limits and the circuit breaker are per-process** — correct on one replica, `N × limit` on many, until Redis-backed counters land.
+- **The in-process queue loses in-flight work on restart** — job rows survive, executions do not.
+- **No stale-`processing` job reaper**, no per-user AI budget gate, no stitched capture for very tall pages, no component-level visual regression for Veyra's own UI.
+
+[1.0.0]: https://github.com/founda290/Veryra/releases/tag/v1.0.0
