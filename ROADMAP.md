@@ -143,7 +143,7 @@ Done:
 Not done:
 
 - ❌ **No Supabase project attached** — see Blockers.
-- ❌ **Not deployed** (no Vercel project, no hosted worker).
+- ⚠️ **Web tier deployed** — https://veyra-theta-gray.vercel.app (Vercel project `veyra`, production, from `main`). Ephemeral by nature and capture-less: no hosted worker, no live Postgres, no remote object store yet.
 - ⚠️ **`postgresStore()` never run against a live database.**
 - ⚠️ **CI written but not yet executed** on GitHub Actions for this repository.
 - ⚠️ Redis/BullMQ integration is configuration-ready; the durable-queue path currently exercised is the in-process one plus the `jobs` table.

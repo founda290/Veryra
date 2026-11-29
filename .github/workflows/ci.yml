@@ -39,6 +39,9 @@ jobs:
       - name: ESLint
         run: npm run lint
 
+      - name: Generate route types
+        run: npm run typegen
+
       - name: TypeScript
         run: npm run typecheck
 
