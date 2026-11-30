@@ -202,7 +202,19 @@ jobs:
           jq -e '.engines | map(select(.engine == "chromium" and .available == true)) | length > 0' engines.json > /dev/null
 
       - name: End-to-end smoke test
-        run: npm run smoke -- --base http://127.0.0.1:3000
+        run: |
+          set +e
+          npm run smoke -- --base http://127.0.0.1:3000 2>&1 | tee .data/smoke.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            # The raw job log is not always retrievable, so re-emit the failing and
+            # skipped sub-steps plus the tally as check annotations, which are
+            # readable through the API. The smoke test reports an unrunnable step
+            # as SKIP, never as PASS, so a non-zero exit means a real failure.
+            grep -E '✗|Failures:|Skipped steps|passed ·|crashed' .data/smoke.log |
+              while IFS= read -r line; do echo "::error title=smoke::${line}"; done
+          fi
+          exit "$code"
         env:
           VEYRA_ALLOW_LOCALHOST: '1'
           SMOKE_TIMEOUT_MS: '300000'
