@@ -9,6 +9,7 @@ import { MAX_PAGES_PER_SCAN, MAX_CAPTURES_PER_SCAN, MAX_ACTIVE_SCANS_PER_USER, T
 import { EXPORT_TTL_HOURS } from '@/lib/exports';
 import { getStore, supabaseConfigured } from '@/lib/store';
 import { hostInfo } from '@/lib/runtime';
+import { storageInfo } from '@/lib/storage';
 import { supabaseAuthConfigured, localAuthAllowed } from '@/lib/auth';
 import { json, serverError } from '@/lib/api';
 
@@ -58,7 +59,8 @@ export async function GET(request: Request) {
       })),
       system: {
         store: store.backend,
-        host: hostInfo(store.backend),
+        objectStore: storageInfo(),
+        host: hostInfo(store.backend, storageInfo().remote),
         supabaseConfigured: supabaseConfigured(),
         auth: supabaseAuthConfigured() ? 'supabase' : localAuthAllowed() ? 'local' : 'none',
         queue: { ...queueStats(), mode: queueStats().redisConfigured ? 'redis' : 'in-process' },

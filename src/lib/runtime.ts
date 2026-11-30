@@ -62,22 +62,27 @@ export function persistenceWarnings(opts: { storeBackend: 'postgres' | 'file'; o
   return warnings;
 }
 
-/** Shape reported by /api/health and /api/meta so callers can branch on it. */
-export function hostInfo(storeBackend: 'postgres' | 'file') {
+/**
+ * Shape reported by /api/health and /api/meta so callers can branch on it.
+ * `objectStoreRemote` comes from `storageInfo()` in lib/storage.ts — runtime.ts
+ * must not import it (storage.ts imports this module), so the caller passes it.
+ */
+export function hostInfo(storeBackend: 'postgres' | 'file', objectStoreRemote = false) {
   const serverless = isServerless();
   return {
     platform: isVercel() ? 'vercel' : serverless ? 'serverless' : 'node',
     writableDir: writableDir(),
-    // Object bytes always live on local disk today (no remote adapter yet), so
-    // on a serverless host artefacts are ephemeral even when the database is
-    // not — and the database is ephemeral too unless Supabase is configured.
-    ephemeralArtefacts: serverless,
+    // Artefacts are ephemeral on a serverless host only while they go to local
+    // disk; a configured remote object store (Supabase Storage bucket) makes
+    // them durable, so `objectStoreRemote` clears this. The database is
+    // ephemeral too unless Supabase/Postgres is configured.
+    ephemeralArtefacts: serverless && !objectStoreRemote,
     ephemeralDatabase: serverless && storeBackend === 'file',
     // Not a probe: whether this host can run a browser at all. The
     // authoritative availability check is `probeEngines()` in browser.ts, which
     // reports a real reason per engine (this sandbox, for example, is not
     // serverless and still cannot launch Chromium).
     browserPossibleOnHost: !serverless,
-    warnings: persistenceWarnings({ storeBackend, objectStoreRemote: false }),
+    warnings: persistenceWarnings({ storeBackend, objectStoreRemote }),
   };
 }

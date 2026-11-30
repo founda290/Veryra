@@ -112,6 +112,47 @@ jobs:
         env:
           VEYRA_LOG_LEVEL: silent
 
+  storage:
+    name: Object store (live Supabase Storage)
+    runs-on: ubuntu-latest
+    needs: quality
+    # Proves the remote object-store backend against a real private bucket. Like
+    # the postgres job it self-skips with a notice when the credentials are
+    # absent (fork PRs, or until the operator adds the secrets). It additionally
+    # needs SUPABASE_STORAGE_BUCKET. The local backend is always covered by
+    # tests/storage.test.ts in the test job. Never echo the values: repo is public.
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SUPABASE_STORAGE_BUCKET: ${{ secrets.SUPABASE_STORAGE_BUCKET }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Check credentials
+        id: creds
+        run: |
+          if [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$SUPABASE_SERVICE_ROLE_KEY" ] && [ -n "$SUPABASE_STORAGE_BUCKET" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "Live object-store suite will run against bucket '$SUPABASE_STORAGE_BUCKET'."
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Live object-store suite skipped::Set NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and SUPABASE_STORAGE_BUCKET repository secrets to run tests/storage-remote.it.test.ts against the real bucket."
+          fi
+
+      - name: Live object-store suite
+        if: steps.creds.outputs.available == 'true'
+        run: npx vitest run tests/storage-remote.it.test.ts
+        env:
+          VEYRA_LOG_LEVEL: silent
+
   browser:
     name: Capture pipeline (real Chromium)
     runs-on: ubuntu-latest

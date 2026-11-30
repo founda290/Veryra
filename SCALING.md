@@ -73,7 +73,7 @@ Vercel (web, route handlers)  ─▶ Supabase (Postgres + Storage)
 ```
 
 - Vercel function `maxDuration` bounds inline work; everything heavy is queued for the workers.
-- Object bytes live in Supabase Storage or S3 — swap the five functions in `src/lib/storage.ts`.
+- Object bytes live in a private Supabase Storage bucket (`src/lib/storage.ts`); the same five functions also serve local disk, and an S3/R2 backend would be a drop-in swap of that one module.
 - The web tier must not launch Chromium on a serverless platform with a read-only filesystem; captures belong to the worker.
 
 Migration between topologies is configuration, not code: the `Store` interface and the job contract are identical in all three.
@@ -327,7 +327,7 @@ Stated because an unstated ceiling becomes an incident:
 5. **Circuit breaker is per-process.** Each replica learns about a failing provider independently.
 6. **No hard AI budget gate.** Usage is measured and reported, not capped (§8).
 7. **No response caching for AI narratives.** Identical audits re-run the model.
-8. **Object storage is local disk only — there is no remote adapter.** On a serverless host it lands in `/tmp/veyra` (`src/lib/runtime.ts`), which is per-instance and wiped between invocations; `/api/health` reports that in `warnings`. Multi-replica deployments need a shared backend (Supabase Storage/S3) or replicas will not see each other's artefacts — the adapter is five functions.
+8. **Object storage has a remote adapter (Supabase Storage); local disk is the fallback.** With `SUPABASE_STORAGE_BUCKET` set, artefacts are shared across instances and durable, and `/api/health` reports `ephemeralArtefacts:false`. Without it they land in `/tmp/veyra` (`src/lib/runtime.ts`), per-instance and wiped between invocations — reported in `warnings`. The remote backend is verified by `tests/storage-remote.it.test.ts` and the live `/api/health` probe; `deletePrefix` lists and removes recursively in batches of 1000.
 9. **No stitched capture for very tall pages.** Height is bounded by the renderer's texture limit; beyond it the capture is marked partial.
 10. **Postgres partitioning and archival are not implemented.** The schema anticipates them (indexes on `created_at`, partial expiry index) but no partitioning exists yet.
 11. **Single-region.** No cross-region replication or latency-based routing; artefacts are served from wherever they were written.

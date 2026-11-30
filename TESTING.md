@@ -19,25 +19,27 @@ Veyra's test strategy follows one rule: **a test must fail when the product woul
 
 ## 1. Suite at a glance
 
-**15 files · 208 tests · ~4 s** (`npm test`, Node 22, no browser required).
+**17 files · 225 tests · ~4 s** (`npm test`, Node 22, no browser required).
 
-| File                              | Tests | Focus                                                                                                                                          |
-| --------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/operations.test.ts`        | 25    | Operation schema, CSS generation, injection hardening                                                                                          |
-| `tests/pipeline.test.ts`          | 20    | Audit → comparison → redesign → export → retention, end to end over the real modules                                                           |
-| `tests/image.test.ts`             | 19    | sharp decode/convert/thumbnail/crop/compare/bands                                                                                              |
-| `tests/ssrf.test.ts`              | 17    | IP-range policy incl. IPv6 and transition mechanisms                                                                                           |
-| `tests/auth.test.ts`              | 15    | Mode selection, HMAC sessions, tampering, production requirements                                                                              |
-| `tests/url-utils.test.ts`         | 15    | Normalisation, discovery parsing, exclusions, scan-URL validation                                                                              |
-| `tests/assistant.test.ts`         | 14    | Deterministic instruction parser                                                                                                               |
-| `tests/markdown.test.ts`          | 14    | Document renderer incl. escaping guarantees                                                                                                    |
-| `tests/devices-skills.test.ts`    | 11    | Preset integrity, engine honesty, skill metadata                                                                                               |
-| `tests/store-file.test.ts`        | 12    | Ownership scoping, cascade delete, retention, jobs, snapshot isolation                                                                         |
-| `tests/analysis.test.ts`          | 10    | WCAG contrast, deterministic findings                                                                                                          |
-| `tests/store-postgres.it.test.ts` | 8     | Live Supabase adapter: jsonb, renames, numeric/timestamptz casts, unique constraints, cascade, owner scoping — **skipped without credentials** |
+| File                              | Tests | Focus                                                                                                                                                            |
+| --------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/operations.test.ts`        | 25    | Operation schema, CSS generation, injection hardening                                                                                                            |
+| `tests/pipeline.test.ts`          | 20    | Audit → comparison → redesign → export → retention, end to end over the real modules                                                                             |
+| `tests/image.test.ts`             | 19    | sharp decode/convert/thumbnail/crop/compare/bands                                                                                                                |
+| `tests/ssrf.test.ts`              | 17    | IP-range policy incl. IPv6 and transition mechanisms                                                                                                             |
+| `tests/auth.test.ts`              | 15    | Mode selection, HMAC sessions, tampering, production requirements                                                                                                |
+| `tests/url-utils.test.ts`         | 15    | Normalisation, discovery parsing, exclusions, scan-URL validation                                                                                                |
+| `tests/assistant.test.ts`         | 14    | Deterministic instruction parser                                                                                                                                 |
+| `tests/markdown.test.ts`          | 14    | Document renderer incl. escaping guarantees                                                                                                                      |
+| `tests/devices-skills.test.ts`    | 11    | Preset integrity, engine honesty, skill metadata                                                                                                                 |
+| `tests/store-file.test.ts`        | 12    | Ownership scoping, cascade delete, retention, jobs, snapshot isolation                                                                                           |
+| `tests/analysis.test.ts`          | 10    | WCAG contrast, deterministic findings                                                                                                                            |
+| `tests/store-postgres.it.test.ts` | 8     | Live Supabase adapter: jsonb, renames, numeric/timestamptz casts, unique constraints, cascade, owner scoping — **skipped without credentials**                   |
+| `tests/storage.test.ts`           | 9     | Object store, local backend: key-safety (traversal/absolute rejected), round-trip, content-type inference, recursive prefix delete, the probe, backend selection |
+| `tests/storage-remote.it.test.ts` | 7     | Live Supabase Storage: upload/download/verify, upsert, missing→null, idempotent delete, recursive prefix remove, key-safety — **skipped without credentials**    |
 | `tests/runtime.test.ts`           |
-| `tests/logger.test.ts`            | 8     | Redaction and level thresholds                                                                                                                 |
-| `tests/queue.test.ts`             | 9     | Idempotency, attempts, dead-lettering, worker poll, idle draining                                                                              |
+| `tests/logger.test.ts`            | 8     | Redaction and level thresholds                                                                                                                                   |
+| `tests/queue.test.ts`             | 9     | Idempotency, attempts, dead-lettering, worker poll, idle draining                                                                                                |
 
 Plus `scripts/smoke.ts` — a live end-to-end test against a running server (§7).
 
@@ -46,11 +48,13 @@ Plus `scripts/smoke.ts` — a live end-to-end test against a running server (§7
 ## 2. Running the tests
 
 ```bash
-npm test                  # vitest run — all 208 tests (the live Postgres file skips)
+npm test                  # vitest run — all 225 tests (the two live integration suites skip)
 
-# The live Supabase suite — only runs where the credentials exist:
+# The live Supabase suites — only run where the credentials exist:
 NEXT_PUBLIC_SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
   npx vitest run tests/store-postgres.it.test.ts
+NEXT_PUBLIC_SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… SUPABASE_STORAGE_BUCKET=veyra-artefacts \
+  npx vitest run tests/storage-remote.it.test.ts
 npm run test:watch        # watch mode
 npm run test:coverage     # v8 coverage over src/lib (text + lcov)
 npm run typecheck         # tsc --noEmit

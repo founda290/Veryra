@@ -248,6 +248,7 @@ Two further facts about the live database, both by design and both worth stating
 
 - The app talks to Postgres with a **service-role key**, which bypasses RLS. Ownership is therefore enforced by the adapter (every query filters on `owner_id` taken from the verified session, never from the request body) _and_ by RLS for any client that ever uses an anon/publishable key directly. The key is server-only; `SUPABASE_SERVICE_ROLE_KEY` is not `NEXT_PUBLIC_` and never reaches the bundle.
 - Enabling Supabase Auth (setting `NEXT_PUBLIC_SUPABASE_ANON_KEY`) **disables** the local demo identity — there is no dual-mode. That is deliberate: a shared static-password identity must not coexist with real accounts on a public deployment.
+- Object bytes live in a **private** Supabase Storage bucket (`veyra-artefacts`) with **no storage policies at all**. The app reads and writes it with the same server-only service-role key, and every object is served through an ownership-checked API route — so even a publishable/anon key that somehow learned the bucket name cannot `list` or `download` anything directly. There are no public buckets and no signed URLs handed to the browser; capture bytes are another user's evidence until proven otherwise (see also the no-CDN position in `SCALING.md` §11). Keys are validated on every access (no traversal, no absolute paths), on both backends.
 
 ## 9. Output handling and content security
 
