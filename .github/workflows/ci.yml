@@ -168,6 +168,12 @@ jobs:
           echo "started"
         env:
           VEYRA_ALLOW_LOCALHOST: '1'
+          # `next start` is production mode, where localAuthAllowed() refuses the
+          # single-identity local login unless this is set. The smoke test signs
+          # in as dev@veyra.local (the documented default), so without it the run
+          # fails at the very first step. No Supabase env here, so this is the
+          # local-auth path, not a relaxation of the production posture.
+          VEYRA_ALLOW_LOCAL_AUTH: '1'
           SESSION_SECRET: ci-only-secret
           VEYRA_LOG_LEVEL: info
 
