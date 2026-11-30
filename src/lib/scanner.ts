@@ -833,15 +833,19 @@ export async function renderVariationPreview(variationId: string, devicePreset?:
   const ops = await store.listOperations(variationId).then((list) => list.filter((o) => o.operationOrder <= variation.undoPointer));
   const css = operationsToCss(ops.map((o) => o.operationPayload as never));
   const device = getDevice(devicePreset || 'desktop-1440') || DEVICE_PRESETS[0];
+  // The preview row must point at a real page and scan: `screenshots.scan_id` is
+  // a non-nullable uuid foreign key, so an empty placeholder would be rejected
+  // by Postgres after the PNG had already been written to object storage.
   const page = await store.getPage(variation.pageId);
+  if (!page) throw new Error(`Page ${variation.pageId} no longer exists — re-run the scan before rendering previews`);
   try {
     const { png, width, height } = await renderPreview(html, css, device);
     const key = `previews/${variation.projectId}/${variationId}-${device.id}-r${variation.revision}.png`;
     await putObject(key, png);
     const shot = await persistScreenshot({
-      scanId: page?.scanId || '',
+      scanId: page.scanId,
       pageId: variation.pageId,
-      captureTaskId: '',
+      captureTaskId: null,
       storageKey: key,
       thumbKey: null,
       width,
@@ -851,7 +855,7 @@ export async function renderVariationPreview(variationId: string, devicePreset?:
       expiresAt: null,
       saved: true,
       name: `${variation.name} · ${device.name}`,
-      pageUrl: page?.url || '',
+      pageUrl: page.url,
       devicePreset: device.id,
       browserEngine: 'chromium',
       captureType: 'full-page',

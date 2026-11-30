@@ -84,6 +84,15 @@ First complete implementation of the specification: scan → capture → measure
 - Dependency-free UI kit (20 pieces), ~40 inline icons, command palette (⌘K), toasts, promise-based confirm dialogs, dark and light themes from complete token sets.
 - Self-hosted variable fonts (Inter, Manrope, JetBrains Mono) under a CSP with no third-party origins.
 
+**Live database**
+
+- Supabase project `veyra` (`pczlchgagtyijadpbzqt`, `eu-west-2`, free plan, Postgres 17.12) created and migrated: `0001_init.sql` (20 tables, RLS on all 20, 22 policies, 47 indexes, 3 triggers) plus new `0002_cascade_integrity.sql`.
+- `0002_cascade_integrity.sql` fixes a real divergence found while wiring the live database: `screenshots.scan_id`/`page_id`/`capture_task_id` and `jobs.project_id`/`scan_id` had **no foreign keys**, so a project delete left orphan screenshots (each still holding unreachable object bytes) and orphan job rows a worker could claim — while the file backend deleted both. The migration clears existing orphans, then adds `on delete cascade` (screenshots→scans/pages, jobs→projects/scans) and `on delete set null` (screenshots→capture_tasks), so both backends now cascade identically.
+- `renderVariationPreview()` wrote `scanId: page?.scanId || ''` and `captureTaskId: ''`. Against Postgres those empty strings are invalid uuids, so **every variation preview would have failed after the PNG was already written to storage**. The page is now required (clear error if it is gone) and `captureTaskId` is `null`; `Screenshot.captureTaskId` is typed `string | null` because previews genuinely have no capture task.
+- `pgClient()` is memoised per credential pair. The Postgres adapter called `createClient()` on _every_ query, so a 40-page scan would have built hundreds of throwaway clients; `resetStore()` clears the cache so tests can swap credentials.
+- `tests/store-postgres.it.test.ts` (8 tests) runs the adapter against the real database — jsonb round-trips, the `scans.config`→`configuration` rename, `numeric(4,2)` and `timestamptz` casts, the `idempotency_key` unique constraint, queue ordering, cascade delete and owner scoping. It skips without credentials, so `npm test` stays offline; CI runs it in the `postgres` job when the two repository secrets exist.
+- CI fixed: a template literal in the `browser` job contained `}:` inside an unquoted YAML scalar, which GitHub reads as a mapping key. **Every CI run since the first commit failed in 0 s with "workflow file issue" and no jobs at all.** The step is now a block scalar using `jq`, plus an explicit assertion that Chromium is launchable.
+
 **Serverless honesty**
 
 - `src/lib/runtime.ts`: host detection (`isVercel()`, `isServerless()`, `writableDir()`), moving the writable default to `/tmp/veyra` where `process.cwd()` is read-only, overridable with `VEYRA_WRITABLE_DIR` or forced with `VEYRA_SERVERLESS=1`.
@@ -101,7 +110,7 @@ First complete implementation of the specification: scan → capture → measure
 
 **Testing and documentation**
 
-- 200 tests across 14 files (~4 s): operations and CSS injection, the full pipeline (audit → comparison → redesign → exports → retention), image processing, SSRF, auth, URL handling, the assistant parser, markdown escaping, devices and skills, the file store, analysis, logging and the queue.
+- 208 tests across 15 files (~4 s): operations and CSS injection, the full pipeline (audit → comparison → redesign → exports → retention), image processing, SSRF, auth, URL handling, the assistant parser, markdown escaping, devices and skills, the file store, analysis, logging and the queue.
 - 14 engineering documents: README, ARCHITECTURE, DATABASE, SECURITY, BROWSER-ENGINE, AI-ORCHESTRATION, API, SCALING, DEPLOYMENT, TESTING, DESIGN-SYSTEM, CONTRIBUTING, ROADMAP, CHANGELOG.
 
 ### Fixed
@@ -143,7 +152,7 @@ Defects found while writing the test suite, each fixed in `src/lib` rather than 
 Recorded here so the release is not read as more complete than it is:
 
 - **No Supabase project is attached** — the organisation's free plan allows two active projects and both slots are occupied; `create_project` returns `400`. The file store is the active backend. The Postgres schema, adapter and RLS policies are complete but **have not been exercised against a live database**.
-- **Deployed to Vercel, web tier only** — project `veyra` is live at https://veyra-theta-gray.vercel.app from `main` (production, hobby, `iad1`, Node 26, fluid, 300 s timeout). It is a UI/API demo tier, not a system of record: `/tmp` is per-instance, so projects, captures and exports are ephemeral, and no browser can run there at all — `/api/health` and the dashboard say so. No hosted worker exists yet; CI is written but no Actions run has been observed.
+- **Deployed to Vercel, web tier only** — project `veyra` is live at https://veyra-theta-gray.vercel.app from `main` (production, hobby, `iad1`, Node 26, fluid, 300 s timeout). Projects, scans and findings are durable now — the deployment runs on the Supabase project `veyra` and reports `backend=postgres supabase-configured`. **Artefacts are still ephemeral** (captures, previews and exports go to per-instance `/tmp`) until the remote object-store adapter lands, and no browser can run on a serverless host at all, so captures still need a worker elsewhere. `/api/health` and the dashboard say both. CI now parses and runs; the live Postgres suite needs two repository secrets.
 - **No AI provider is configured** in the development environment, so the model path is schema-tested and smoke-skipped rather than executed; the assistant runs on the deterministic parser and discloses it.
 - **No browser launches in the development sandbox** — the `@sparticuz/chromium` binary dies on start (SIGBUS, empty stderr) and Playwright's download host is outside the egress allowlist; real NSS/NSPR libraries are absent and stubbing them does not help. Verified live rather than assumed: a scan of `https://example.com/` ran discovery, queued 4 capture tasks and finished `failed` with `errorSummary: "1 of 1 page(s) failed: https://example.com/ (capture-error)"`. Firefox and WebKit additionally report `available: false` with a reason. The published container images install genuine browser libraries (`Dockerfile`, `Dockerfile.worker`) and CI has a real-Chromium job, so this is an environment limit, not a code path that was skipped.
 - **Rate limits and the circuit breaker are per-process** — correct on one replica, `N × limit` on many, until Redis-backed counters land.

@@ -94,7 +94,7 @@ Known limitations, stated plainly:
 
 | Limitation                                | Why                                                                                                                                                                                                                                                                                                                                                                                   | What still works                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **No Supabase project is attached**       | The Supabase organisation is on the free plan, which allows two active projects; both slots are taken by other projects, and project creation returns `400`. Pausing another project was explicitly declined.                                                                                                                                                                         | The file store is the active backend. `postgresStore()` and `supabase/migrations/0001_init.sql` are complete, so setting `NEXT_PUBLIC_SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` and applying the migration switches persistence without code changes.                                                                                                                                                                                                       |
+| **Postgres is live; artefacts are not**   | The Supabase project `veyra` (`pczlchgagtyijadpbzqt`, `eu-west-2`, free) carries the real schema — 20 tables, RLS on every one, 22 policies, 47 indexes — and the deployed app answers `backend=postgres supabase-configured`.                                                                                                                                                        | Object bytes (captures, previews, exports) still go to local disk, which on Vercel is per-instance `/tmp`. `ROADMAP.md` item 5 is the remote object-store adapter. The **write path is verified by `tests/store-postgres.it.test.ts`**, which needs the two Supabase secrets to run in CI; the deployed read path is verified live.                                                                                                                           |
 | **No browser can launch in this sandbox** | The Chromium binary shipped by `@sparticuz/chromium` dies on start (SIGBUS, empty stderr) and Playwright's download host is not on the egress allowlist. Real NSS/NSPR libraries are absent; stubbing them (a dev-only expedient documented in `BROWSER-ENGINE.md`) does not help. The container images install genuine libraries, so this is an environment limit, not a code limit. | Everything up to the browser boundary runs for real: discovery, SSRF checks, queueing, retries, section/profile plumbing, image processing, comparison, exports. A scan against `https://example.com/` was run live and finished `failed` with `errorSummary: "1 of 1 page(s) failed: https://example.com/ (capture-error)"` — the true outcome, never a fabricated capture. Firefox/WebKit are represented as profiles with `available: false` and a reason. |
 | **No AI provider is configured**          | No API key is present in this environment.                                                                                                                                                                                                                                                                                                                                            | Measured analysis, capture, comparison, exports and rule-based redesign directions are unaffected. The assistant falls back to a deterministic parser that supports a documented subset of phrasings, says so in every reply, and asks for clarification instead of inventing operations.                                                                                                                                                                     |
 | **Deployed to Vercel — web tier only**    | The web app is live at **https://veyra-theta-gray.vercel.app** (project `veyra`, production, built from `main`). A serverless function cannot run a browser and `/tmp` is per-instance, so this deployment is a UI/API demo tier — it says so itself in `/api/health` → `host.warnings` and in a dashboard alert.                                                                     | Everything except captures works there; sign in with `dev@veyra.local` / `veyra-local-dev`. Durable, capture-capable operation needs the Docker stack (`docker-compose.yml`) or a hosted worker beside it, plus Supabase and a remote object store. `DEPLOYMENT.md` §5.2 and §13 are the runbook and the status.                                                                                                                                              |
@@ -146,10 +146,11 @@ src/
   components/          22 components (viewer, compare slider, chat, workspaces, UI kit)
   lib/                 26 server modules (domain logic; no React)
   proxy.ts             session refresh + protected-route redirects (Next 16 `proxy` convention)
-supabase/migrations/   0001_init.sql — 20 tables, RLS, indexes, triggers
+supabase/migrations/   0001_init.sql (20 tables, RLS, indexes, triggers)
+                       0002_cascade_integrity.sql (missing FKs → real cascade)
 scripts/               migrate.ts · seed.ts · smoke.ts
 workers/               browser-worker.ts
-tests/                 14 files, 200 tests
+tests/                 15 files, 208 tests
 *.md                   the 14 engineering documents listed below
 ```
 
@@ -179,7 +180,7 @@ npm run build        # production build
 npm start            # serve the build
 npm run lint         # eslint
 npm run typecheck    # tsc --noEmit
-npm test             # vitest run (200 tests)
+npm test             # vitest run (208 tests)
 npm run test:coverage
 npm run format       # prettier --write
 npm run worker       # standalone queue/browser worker
@@ -230,7 +231,7 @@ Summary — full detail in [SECURITY.md](SECURITY.md):
 ## Testing
 
 ```bash
-npm test        # 14 files · 200 tests · ~4s
+npm test        # 15 files · 208 tests · ~4s
 npm run smoke   # end-to-end against a running instance
 ```
 

@@ -169,11 +169,31 @@ function supabaseConfigured(): boolean {
   return Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
 }
 
-async function pgClient() {
+/**
+ * One client per credential pair, reused for the lifetime of the process.
+ * `createClient` is cheap but not free: it builds fetch wrappers and (for the
+ * auth namespace) timers, and the Postgres adapter calls this on *every* query,
+ * so a 40-page scan would otherwise construct hundreds of throwaway clients.
+ * Keyed by URL + key so a test that swaps credentials gets a fresh client.
+ */
+async function buildClient() {
   const { createClient } = await import('@supabase/supabase-js');
   return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+}
+type PgClient = Awaited<ReturnType<typeof buildClient>>;
+const clientCache = new Map<string, PgClient>();
+
+async function pgClient(): Promise<PgClient> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+  const cacheKey = `${url}|${key.slice(0, 12)}`;
+  const cached = clientCache.get(cacheKey);
+  if (cached) return cached;
+  const client = await buildClient();
+  clientCache.set(cacheKey, client);
+  return client;
 }
 
 function toRow(spec: TableSpec, entity: Record<string, unknown>): Record<string, unknown> {
@@ -979,5 +999,8 @@ export function getStore(): Store {
 export function resetStore(): void {
   storeInstance = null;
   cache = null;
+  // Credentials may have changed between runs (tests swap them); a stale client
+  // would keep talking to the old project.
+  clientCache.clear();
 }
 export { supabaseConfigured, postgresStore, fileStore };
