@@ -1,9 +1,8 @@
-import { promises as fs } from 'node:fs';
 import { getStore, supabaseConfigured } from '@/lib/store';
 import { queueStats } from '@/lib/queue';
 import { probeEngines } from '@/lib/browser';
 import { aiStatus } from '@/lib/ai';
-import { storageRoot } from '@/lib/storage';
+import { probeObjectStore, storageInfo } from '@/lib/storage';
 import { hostInfo } from '@/lib/runtime';
 import { json, serverError } from '@/lib/api';
 
@@ -27,16 +26,10 @@ export async function GET(request: Request) {
     const wantEngines = url.searchParams.get('engines') === '1' || process.env.HEALTH_PROBE_BROWSER === '1';
     const checks: Record<string, Check> = {};
 
-    const storageStart = Date.now();
-    try {
-      await fs.mkdir(storageRoot(), { recursive: true });
-      const probe = `${storageRoot()}/.health-${Date.now()}`;
-      await fs.writeFile(probe, 'ok');
-      await fs.unlink(probe);
-      checks.storage = { ok: true, ms: Date.now() - storageStart };
-    } catch (e) {
-      checks.storage = { ok: false, detail: e instanceof Error ? e.message : String(e), ms: Date.now() - storageStart };
-    }
+    // Write → read back → verify → delete against whichever backend is
+    // configured, so a missing bucket or an unwritable disk is reported here
+    // with the provider's own message rather than as a broken capture later.
+    checks.storage = await probeObjectStore();
 
     const dbStart = Date.now();
     try {
@@ -68,7 +61,7 @@ export async function GET(request: Request) {
     const queue = queueStats();
     const ai = aiStatus();
     const store = getStore();
-    const host = hostInfo(store.backend);
+    const host = hostInfo(store.backend, storageInfo().remote);
     const healthy = Object.values(checks).every((c) => c.ok);
 
     return json(

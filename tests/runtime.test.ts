@@ -128,6 +128,23 @@ describe('honest warnings', () => {
     expect(host.warnings.some((w) => /file store/i.test(w))).toBe(false);
     expect(host.warnings.some((w) => /local disk/i.test(w))).toBe(true);
   });
+
+  it('clears the artefact warning once a remote object store is configured', async () => {
+    process.env.VERCEL = '1';
+    const r = await runtime();
+    // Postgres + a remote object store: nothing about persistence is ephemeral
+    // any more. The only honest warning left is the missing browser.
+    const host = r.hostInfo('postgres', true);
+    expect(host.ephemeralDatabase).toBe(false);
+    expect(host.ephemeralArtefacts).toBe(false);
+    expect(host.warnings.some((w) => /local disk|remote object store/i.test(w))).toBe(false);
+    expect(host.warnings).toEqual([r.NO_BROWSER_MESSAGE]);
+    // A remote object store on the file backend still warns about the database.
+    const fileHost = r.hostInfo('file', true);
+    expect(fileHost.ephemeralArtefacts).toBe(false);
+    expect(fileHost.ephemeralDatabase).toBe(true);
+    expect(fileHost.warnings.some((w) => /file store/i.test(w))).toBe(true);
+  });
 });
 
 describe('browser module refuses a serverless host before importing an engine', () => {

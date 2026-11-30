@@ -11,7 +11,7 @@ import { MAX_PAGES_PER_SCAN, MAX_CAPTURES_PER_SCAN, MAX_ACTIVE_SCANS_PER_USER, T
 import { EXPORT_TTL_HOURS } from '@/lib/exports';
 import { MAX_BODY_BYTES } from '@/lib/api';
 import { SUPPORTED_FORMATS } from '@/lib/image';
-import { storageRoot } from '@/lib/storage';
+import { storageInfo } from '@/lib/storage';
 import { Panel, Chip, Stat, InfoNote } from '@/components/ui';
 import { IconShield, IconLock, IconLayers, IconDevice, IconSpark, IconGauge, IconExport, IconCode } from '@/components/icons';
 
@@ -30,12 +30,16 @@ export default async function SettingsPage() {
   const store = getStore();
   const ai = aiStatus();
   const queue = queueStats();
+  const objects = storageInfo();
   const engines = await probeEngines();
   const projects = await store.listProjects(user.id);
 
   const envRows = [
     { group: 'Persistence', name: 'NEXT_PUBLIC_SUPABASE_URL', ...envFlag('NEXT_PUBLIC_SUPABASE_URL') },
     { group: 'Persistence', name: 'SUPABASE_SERVICE_ROLE_KEY', ...envFlag('SUPABASE_SERVICE_ROLE_KEY') },
+    { group: 'Objects', name: 'SUPABASE_STORAGE_BUCKET', ...envFlag('SUPABASE_STORAGE_BUCKET') },
+    { group: 'Objects', name: 'VEYRA_OBJECT_STORE', ...envFlag('VEYRA_OBJECT_STORE') },
+    { group: 'Objects', name: 'VEYRA_STORAGE_DIR', ...envFlag('VEYRA_STORAGE_DIR') },
     { group: 'Auth', name: 'NEXT_PUBLIC_SUPABASE_ANON_KEY', ...envFlag('NEXT_PUBLIC_SUPABASE_ANON_KEY') },
     { group: 'Auth', name: 'SESSION_SECRET', ...envFlag('SESSION_SECRET') },
     { group: 'Auth', name: 'LOCAL_USER_EMAIL', ...envFlag('LOCAL_USER_EMAIL') },
@@ -73,13 +77,19 @@ export default async function SettingsPage() {
         </Link>
       </header>
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
         <Stat label="Identity" value={user.mode === 'supabase' ? 'Supabase' : 'Local'} tone={user.mode === 'supabase' ? 'ok' : 'warn'} hint={user.email} />
         <Stat
           label="Persistence"
           value={store.backend === 'postgres' ? 'Postgres' : 'File'}
           tone={store.backend === 'postgres' ? 'ok' : 'warn'}
-          hint={store.backend === 'postgres' ? 'Supabase service role' : storageRoot()}
+          hint={store.backend === 'postgres' ? 'Supabase service role' : 'JSON file in the writable directory'}
+        />
+        <Stat
+          label="Object store"
+          value={objects.remote ? 'Supabase bucket' : 'Local disk'}
+          tone={objects.remote ? 'ok' : 'warn'}
+          hint={objects.remote ? `bucket ${objects.bucket}` : `${objects.root} — not shared, not durable on serverless`}
         />
         <Stat
           label="AI"
@@ -156,12 +166,25 @@ export default async function SettingsPage() {
             </InfoNote>
             <ul className="flex flex-col gap-1 text-xs text-2">
               <li>
-                · File backend writes to <span className="mono">{storageRoot()}</span> (git-ignored).
+                · Object bytes use the <span className="mono">{objects.backend}</span> backend
+                {objects.remote ? (
+                  <>
+                    {' '}
+                    — private bucket <span className="mono">{objects.bucket}</span>, no storage policies, served only through ownership-checked API routes.
+                  </>
+                ) : (
+                  <>
+                    {' '}
+                    — <span className="mono">{objects.root}</span> (git-ignored). Local disk is per-instance: on a serverless host artefacts are lost when the
+                    instance is recycled, so set <span className="mono">SUPABASE_STORAGE_BUCKET</span> for a durable bucket.
+                  </>
+                )}
+              </li>
+              <li>
+                · Schema: <span className="mono">supabase/migrations/0001_init.sql</span> + <span className="mono">0002_cascade_integrity.sql</span> +{' '}
+                <span className="mono">0003_storage_bucket.sql</span>.
               </li>
               <li>· Postgres backend uses the service role with snake_case column mapping; RLS applies to direct client access.</li>
-              <li>
-                · Schema: <span className="mono">supabase/migrations/0001_init.sql</span> — 20 tables, owner-scoped policies, hot-path indexes.
-              </li>
             </ul>
           </div>
         </Panel>
