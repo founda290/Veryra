@@ -129,14 +129,15 @@ jobs:
 
       - name: Install Chromium runtime libraries
         run: |
-          set -euo pipefail
-          sudo apt-get update
-          # Ubuntu 24.04 (the current ubuntu-latest runner image) renamed several
-          # of these libraries with a `t64` suffix for the 64-bit time_t
-          # transition; 22.04 still uses the unsuffixed names. Resolve whichever
-          # the image actually provides so the job works on both — a hardcoded
-          # 22.04 list is what made this step fail the first time the workflow
-          # ever parsed and ran.
+          # Best-effort, NOT a hard gate. GitHub's ubuntu runners ship Chrome and
+          # Chromium preinstalled together with every shared library
+          # @sparticuz/chromium needs, so this normally has nothing to do; it
+          # exists for runner images that lack them. Ubuntu 24.04 renamed several
+          # libraries with a `t64` suffix (64-bit time_t transition), so resolve
+          # whichever name the image provides. A failure here is deliberately
+          # non-fatal: the "Assert Chromium is launchable" step below is the real
+          # gate and fails honestly if a library is genuinely missing.
+          sudo apt-get update || echo "::warning::apt-get update failed; relying on runner-preinstalled Chromium libraries"
           pkgs="libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2
                 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2
                 libgbm1 libpango-1.0-0 libcairo2 libasound2 libatspi2.0-0
@@ -152,7 +153,8 @@ jobs:
             fi
           done
           echo "Installing:$resolved"
-          sudo apt-get install -y --no-install-recommends $resolved
+          sudo apt-get install -y --no-install-recommends $resolved ||
+            echo "::warning::apt install incomplete; relying on runner-preinstalled Chromium libraries"
 
       - name: Build
         run: npm run build
