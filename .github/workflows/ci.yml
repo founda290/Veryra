@@ -129,11 +129,30 @@ jobs:
 
       - name: Install Chromium runtime libraries
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
-            libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \
-            libpango-1.0-0 libcairo2 libasound2 libatspi2.0-0 fonts-liberation
+          # Ubuntu 24.04 (the current ubuntu-latest runner image) renamed several
+          # of these libraries with a `t64` suffix for the 64-bit time_t
+          # transition; 22.04 still uses the unsuffixed names. Resolve whichever
+          # the image actually provides so the job works on both — a hardcoded
+          # 22.04 list is what made this step fail the first time the workflow
+          # ever parsed and ran.
+          pkgs="libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2
+                libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2
+                libgbm1 libpango-1.0-0 libcairo2 libasound2 libatspi2.0-0
+                fonts-liberation"
+          resolved=""
+          for p in $pkgs; do
+            if apt-cache show "$p" >/dev/null 2>&1; then
+              resolved="$resolved $p"
+            elif apt-cache show "${p}t64" >/dev/null 2>&1; then
+              resolved="$resolved ${p}t64"
+            else
+              echo "::warning::Chromium dependency '$p' not found in apt (neither '$p' nor '${p}t64')"
+            fi
+          done
+          echo "Installing:$resolved"
+          sudo apt-get install -y --no-install-recommends $resolved
 
       - name: Build
         run: npm run build
