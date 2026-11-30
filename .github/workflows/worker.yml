@@ -1,0 +1,146 @@
+# Free, no-Docker browser worker.
+#
+# The web tier on Vercel cannot run a browser, so capture/preview/comparison jobs
+# pile up in the Postgres `jobs` table with nothing to drain them. This workflow
+# runs `workers/browser-worker.ts` on a GitHub-hosted runner — free and unmetered
+# for a public repository, no card, no container, no Docker daemon. The runner is
+# NOT serverless, so Chromium launches (the `browser` job in ci.yml proves it),
+# and with the Supabase credentials it drains the SAME production queue and
+# writes artefacts to the SAME private bucket the web tier serves from.
+#
+# It is not an always-on daemon. Read WORKER.md for the honest limits: cron is
+# approximate and can be delayed or skipped under load, each run pays a cold
+# start, runs are bounded well under the 6h job cap, and there are gaps between
+# runs where queued captures simply wait. Use workflow_dispatch to drain on
+# demand. Activation needs three repository secrets; without them the job
+# self-skips with a notice rather than failing a run it cannot do.
+name: Browser worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: 'Minutes to drain the queue before a graceful stop'
+        required: false
+        default: '10'
+  schedule:
+    # Every 10 minutes. GitHub's minimum is 5; scheduled runs are commonly
+    # delayed several minutes under load and can be skipped entirely on the
+    # default branch only. Treat the cadence as approximate, not a guarantee.
+    - cron: '*/10 * * * *'
+
+# Serialise workers on the same queue. cancel-in-progress is intentionally FALSE:
+# cancelling mid-capture would leave job rows stuck in `processing` (there is no
+# stale-job reaper yet — SCALING.md §14), so an overlapping run waits its turn
+# instead of killing in-flight work.
+concurrency:
+  group: veyra-browser-worker
+  cancel-in-progress: false
+
+jobs:
+  worker:
+    name: Drain capture queue (Chromium)
+    runs-on: ubuntu-latest
+    # Ceiling only — the drain step stops the worker after its budget and the job
+    # ends there. Kept under GitHub's hard 6h job cap with room for the graceful
+    # 30s drain and cold start.
+    timeout-minutes: 350
+    # Credentials come from repository secrets. They are absent on fork PRs and
+    # until an admin adds them, so the job reports a notice and passes rather
+    # than failing a run it cannot do. Never echo the values: the repo is public.
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SUPABASE_STORAGE_BUCKET: ${{ secrets.SUPABASE_STORAGE_BUCKET }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Check credentials
+        id: creds
+        run: |
+          if [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$SUPABASE_SERVICE_ROLE_KEY" ] && [ -n "$SUPABASE_STORAGE_BUCKET" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "Worker will drain the production queue and write to bucket '$SUPABASE_STORAGE_BUCKET'."
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Browser worker skipped::Add the NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and SUPABASE_STORAGE_BUCKET repository secrets so the worker can reach the production job queue and object store. Without them there is nothing to drain. See WORKER.md for the runbook and limits."
+          fi
+
+      # Best-effort, NOT a hard gate — the worker probes engines on boot and fails
+      # loudly there if a library is genuinely missing. ubuntu-24.04 renamed
+      # several libs with a t64 suffix, so resolve whichever name the image has.
+      - name: Install Chromium runtime libraries
+        if: steps.creds.outputs.available == 'true'
+        run: |
+          sudo apt-get update || echo "::warning::apt-get update failed; relying on runner-preinstalled Chromium libraries"
+          pkgs="libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2
+                libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2
+                libgbm1 libpango-1.0-0 libcairo2 libasound2 libatspi2.0-0
+                fonts-liberation"
+          resolved=""
+          for p in $pkgs; do
+            if apt-cache show "$p" >/dev/null 2>&1; then resolved="$resolved $p"
+            elif apt-cache show "${p}t64" >/dev/null 2>&1; then resolved="$resolved ${p}t64"; fi
+          done
+          sudo apt-get install -y --no-install-recommends $resolved ||
+            echo "::warning::apt install incomplete; relying on runner-preinstalled Chromium libraries"
+
+      - name: Drain the queue
+        if: steps.creds.outputs.available == 'true'
+        env:
+          # A shared runner must never be pointed at its own loopback; capture
+          # targets were SSRF-validated when queued and are re-checked on execute.
+          VEYRA_ALLOW_LOCALHOST: '0'
+          WORKER_CONCURRENCY: '2'
+          VEYRA_LOG_LEVEL: info
+        run: |
+          mkdir -p .data
+          budget_min="${{ github.event.inputs.minutes }}"
+          budget_min="${budget_min:-9}"                      # schedule runs have no input
+          budget_sec=$(( budget_min * 60 ))
+          # Hard cap under timeout-minutes (350m) leaving room for drain + setup.
+          if [ "$budget_sec" -gt 20400 ]; then budget_sec=20400; fi
+          echo "Draining for ${budget_sec}s (concurrency $WORKER_CONCURRENCY)"
+
+          npm run worker > .data/worker.log 2>&1 &
+          wpid=$!
+          # Wait out the budget, or stop early if the worker dies on its own.
+          elapsed=0
+          while [ "$elapsed" -lt "$budget_sec" ]; do
+            if ! kill -0 "$wpid" 2>/dev/null; then echo "worker exited early after ${elapsed}s"; break; fi
+            sleep 5; elapsed=$(( elapsed + 5 ))
+          done
+
+          # Graceful stop: the worker handles SIGTERM, stops polling, waits up to
+          # 30s for in-flight jobs, closes the browser and exits 0.
+          if kill -0 "$wpid" 2>/dev/null; then
+            echo "budget reached — sending SIGTERM for a graceful drain"
+            kill -TERM "$wpid" 2>/dev/null || true
+          fi
+          wait "$wpid" 2>/dev/null || true
+
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 40 .data/worker.log >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          ok=$(grep -c '"message":"job succeeded"' .data/worker.log 2>/dev/null || true)
+          re=$(grep -c '"message":"job failed' .data/worker.log 2>/dev/null || true)
+          dl=$(grep -c '"message":"job dead-lettered"' .data/worker.log 2>/dev/null || true)
+          echo "Drained: ${ok:-0} succeeded · ${re:-0} re-queued · ${dl:-0} dead-lettered" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Worker run::${ok:-0} job(s) succeeded, ${re:-0} re-queued, ${dl:-0} dead-lettered in ${elapsed}s"
+
+      - name: Upload worker log
+        if: always() && steps.creds.outputs.available == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-log
+          path: .data/worker.log
+          if-no-files-found: ignore
+          retention-days: 7

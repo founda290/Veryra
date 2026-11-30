@@ -79,6 +79,13 @@ export const DOCS: DocEntry[] = [
     summary: 'Environments, secrets, CI/CD, verification and rollback.',
   },
   {
+    slug: 'worker',
+    title: 'Browser worker',
+    file: 'WORKER.md',
+    group: 'Operations',
+    summary: 'The free, no-Docker worker: a GitHub-Actions runner that drains the capture queue, and its honest limits.',
+  },
+  {
     slug: 'security',
     title: 'Security',
     file: 'SECURITY.md',
@@ -115,7 +122,7 @@ export async function readDoc(slug: string): Promise<{ entry: DocEntry; content:
   // The base directory is resolved at runtime (repo root in dev, the copied
   // document set in a standalone image), so Turbopack cannot scope it
   // statically; without the opt-out it traces the entire project into the
-  // server output. `ALLOWED` above is the real guard: only these 14 filenames
+  // server output. `ALLOWED` above is the real guard: only these 15 filenames
   // can ever be read.
   for (const base of [docsRoot(), path.join(docsRoot(), '..')]) {
     try {
