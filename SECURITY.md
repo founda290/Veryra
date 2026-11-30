@@ -236,6 +236,19 @@ Registered external skills are stored with `trusted: false`, and their `guidance
 
 ---
 
+## 8b. Live-deployment auth posture (recorded, not hidden)
+
+The Supabase project behind https://veyra-theta-gray.vercel.app is configured with `mailer_autoconfirm = true`, so an account is usable the moment it is created, with no email round trip. Rationale and cost:
+
+- The free tier sends roughly two emails an hour. A confirmation email that does not arrive locks a tester out for an hour, which is the single most likely way this deployment would appear broken.
+- Sign-up is open either way (`disable_signup = false`), so autoconfirm does not change _who_ can register — only whether they must click a link. The real loss is that **email ownership is not verified**: an account can claim an address it does not control.
+- Before treating this deployment as production: turn `mailer_autoconfirm` off, configure real SMTP, and consider CAPTCHA (`security_captcha_enabled`) plus `password_min_length` above the Supabase default of 6.
+
+Two further facts about the live database, both by design and both worth stating:
+
+- The app talks to Postgres with a **service-role key**, which bypasses RLS. Ownership is therefore enforced by the adapter (every query filters on `owner_id` taken from the verified session, never from the request body) _and_ by RLS for any client that ever uses an anon/publishable key directly. The key is server-only; `SUPABASE_SERVICE_ROLE_KEY` is not `NEXT_PUBLIC_` and never reaches the bundle.
+- Enabling Supabase Auth (setting `NEXT_PUBLIC_SUPABASE_ANON_KEY`) **disables** the local demo identity — there is no dual-mode. That is deliberate: a shared static-password identity must not coexist with real accounts on a public deployment.
+
 ## 9. Output handling and content security
 
 ### Content Security Policy (`next.config.mjs`)

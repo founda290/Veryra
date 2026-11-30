@@ -256,7 +256,7 @@ Each domain union in `src/lib/types.ts` has a matching `check` constraint, so th
 
 ## 7. Migrations
 
-`supabase/migrations/0001_init.sql` (459 lines) is the whole schema and is **idempotent**: `create extension if not exists`, `create table if not exists`, `create index if not exists`, `drop policy if exists` before each `create policy`, `drop trigger if exists` before each `create trigger`, and `create or replace function`.
+`supabase/migrations/` holds two idempotent files: `0001_init.sql` (459 lines — the whole schema) and `0002_cascade_integrity.sql` (the foreign keys the file backend's cascade already implemented; see §12). Both are **idempotent**: `create extension if not exists`, `create table if not exists`, `create index if not exists`, `drop policy if exists` before each `create policy`, `drop trigger if exists` before each `create trigger`, and `create or replace function`.
 
 Apply it with:
 
@@ -273,7 +273,7 @@ npm run db:migrate                      # uses psql with ON_ERROR_STOP=1
 
 `scripts/migrate.ts` records each applied file in `public.schema_migrations` (`migration`, `applied_at`, `bytes`), refuses to run without a target, and prints the exact reason. Re-running is safe; `--force` re-applies, `--file <prefix>` applies one file.
 
-Manual fallback: `psql "$DATABASE_URL" -f supabase/migrations/0001_init.sql`.
+Manual fallback: `psql "$DATABASE_URL" -f supabase/migrations/0001_init.sql -f supabase/migrations/0002_cascade_integrity.sql`.
 
 **Adding a migration**: create `supabase/migrations/000N_name.sql`, keep it idempotent, add matching `Store` methods to _both_ backends, and add a test in `tests/store-file.test.ts`. A schema change that only exists in Postgres is a bug — the file backend is a supported runtime, not a stub.
 
@@ -377,7 +377,7 @@ const TABLES = {
 
 ## 12. Known limitations
 
-1. **No Supabase project is attached to this repository yet.** The organisation's free plan allows two active projects and both slots are occupied, so `create_project` returns `400`. The schema, adapter and RLS policies are complete and tested against the file backend; attaching a project is an environment change plus `npm run db:migrate`.
+1. **The attached project is on Supabase's free plan.** Project `veyra` (`pczlchgagtyijadpbzqt`, `eu-west-2`, Postgres 17.12) carries 500 MB of database, 1 GB of storage and 5 GB of egress per month, and **free projects are paused after roughly a week of inactivity** — a worker or health probe that touches the database keeps it awake, but a deployment nobody visits can be paused and will need restoring. Both migrations are applied and verified by SQL (20 tables, RLS on all 20, 22 policies, 47 indexes, 3 triggers, 5 new foreign keys). What is _not_ yet verified end to end is the write path from the deployed app: `/api/health` proves the read path live (`backend=postgres supabase-configured`), and `tests/store-postgres.it.test.ts` proves the rest wherever the two credentials exist (CI `postgres` job). The organisation's free plan allows two active projects and both slots are occupied, so `create_project` returns `400`. The schema, adapter and RLS policies are complete and tested against the file backend; attaching a project is an environment change plus `npm run db:migrate`.
 2. **`recommendations.affected_devices` is `text[]`.** Supabase REST handles arrays, but if you migrate to a different Postgres access layer, verify array round-tripping before relying on device-scoped findings.
 3. **No partitioning.** `screenshots`, `jobs` and `audit_logs` are the growth tables. At volume, partition `screenshots` by `created_at` month and archive `jobs` older than the retention window; the queries already filter on those columns.
 4. **`html_snapshots.html` is uncompressed `text`.** Snapshots of large pages can be megabytes. Move them to object storage if snapshot volume becomes a cost driver — the store method is the only call site.

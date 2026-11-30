@@ -99,7 +99,8 @@ export interface Screenshot {
   id: string;
   scanId: string;
   pageId: string;
-  captureTaskId: string;
+  /** Null for artefacts that are not a page capture (variation previews, comparisons). */
+  captureTaskId: string | null;
   storageKey: string;
   thumbKey: string | null;
   width: number;

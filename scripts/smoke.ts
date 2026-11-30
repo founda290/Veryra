@@ -647,7 +647,16 @@ async function main() {
   });
 
   await step('ssrf policy', async () => {
-    const attempts = ['http://127.0.0.1:9/', http_blocked_metadata(), 'http://169.254.169.254/latest/meta-data/', 'http://10.0.0.5/'];
+    // Cloud-metadata (169.254.169.254, fd00:ec2::254) and RFC1918 (10/8) are
+    // blocked in EVERY mode — those are the guarantees that matter and are always
+    // asserted here. Loopback is blocked too, except when the server runs with
+    // VEYRA_ALLOW_LOCALHOST=1, which is exactly the mode this smoke test uses when
+    // it serves its own fixture on 127.0.0.1 (no --url). Asserting loopback is
+    // blocked while the fixture scan depends on it being allowed would be
+    // self-contradictory, so the loopback probe is only made against a remote
+    // target (fixture === null), where ALLOW_LOCALHOST is off.
+    const alwaysBlocked = ['http://169.254.169.254/latest/meta-data/', http_blocked_metadata(), 'http://10.0.0.5/'];
+    const attempts = fixture ? alwaysBlocked : ['http://127.0.0.1:9/', ...alwaysBlocked];
     const refused: string[] = [];
     for (const url of attempts) {
       const res = await fetch(`${BASE}/api/projects/${projectId}/scans`, {
@@ -661,7 +670,7 @@ async function main() {
       refused.push(`${url.replace(/^https?:\/\//, '').slice(0, 28)} → ${code}`);
       if (res && res.status < 400) throw new Error(`SSRF policy accepted ${url}`);
     }
-    return refused.join(' · ');
+    return refused.join(' · ') + (fixture ? ' · loopback allowed by design (VEYRA_ALLOW_LOCALHOST fixture mode)' : '');
   });
 
   if (!KEEP && projectId) {

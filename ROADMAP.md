@@ -21,17 +21,17 @@ Last updated: **2026-11-28**.
 
 ## Phase status
 
-| Phase                     | Status                                              | Evidence                                                                              |
-| ------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| 1 · Foundation            | ✅ Done                                             | 26 lib modules, `tsc --noEmit` clean, `eslint` clean                                  |
-| 2 · Capture pipeline      | ⚠️ Implemented; no browser launches in this sandbox | `probeEngines()`, `npm run smoke` capture steps report SKIP/FAIL with the real reason |
-| 3 · Analysis & inspection | ✅ Done                                             | `tests/analysis.test.ts`, `tests/image.test.ts`, `tests/pipeline.test.ts`             |
-| 4 · Redesign lab          | ✅ Done                                             | 12 redesign tests in `tests/pipeline.test.ts`                                         |
-| 5 · AI assistant          | ⚠️ Done but unexercised                             | Parser tested (14 tests); no provider configured in this environment                  |
-| 6 · Exports & handoff     | ✅ Done                                             | 7 export tests incl. ZIP structure and failure honesty                                |
-| 7 · Production readiness  | ⚠️ Partial                                          | CI, Docker, migrations, docs written; **not deployed, no live Postgres**              |
+| Phase                     | Status                                              | Evidence                                                                                                                     |
+| ------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| 1 · Foundation            | ✅ Done                                             | 26 lib modules, `tsc --noEmit` clean, `eslint` clean                                                                         |
+| 2 · Capture pipeline      | ⚠️ Implemented; no browser launches in this sandbox | `probeEngines()`, `npm run smoke` capture steps report SKIP/FAIL with the real reason                                        |
+| 3 · Analysis & inspection | ✅ Done                                             | `tests/analysis.test.ts`, `tests/image.test.ts`, `tests/pipeline.test.ts`                                                    |
+| 4 · Redesign lab          | ✅ Done                                             | 12 redesign tests in `tests/pipeline.test.ts`                                                                                |
+| 5 · AI assistant          | ⚠️ Done but unexercised                             | Parser tested (14 tests); no provider configured in this environment                                                         |
+| 6 · Exports & handoff     | ✅ Done                                             | 7 export tests incl. ZIP structure and failure honesty                                                                       |
+| 7 · Production readiness  | ⚠️ Partial                                          | CI, Docker, migrations, docs written; web tier live on Vercel **on real Postgres**; no remote object store, no hosted worker |
 
-Totals today: 34 API routes · 19 pages · 26 lib modules · 22 components · 20 tables · 64 skills · 13 device presets · 14 operation types · **200 tests passing** · 14 engineering documents.
+Totals today: 34 API routes · 19 pages · 26 lib modules · 22 components · 20 tables · 64 skills · 13 device presets · 14 operation types · **208 tests passing** · 14 engineering documents.
 
 ---
 
@@ -142,8 +142,8 @@ Done:
 
 Not done:
 
-- ❌ **No Supabase project attached** — see Blockers.
-- ⚠️ **Web tier deployed** — https://veyra-theta-gray.vercel.app (Vercel project `veyra`, production, from `main`). Ephemeral by nature and capture-less: no hosted worker, no live Postgres, no remote object store yet.
+- ✅ **Supabase Postgres attached and migrated** — project `veyra` (`pczlchgagtyijadpbzqt`, `eu-west-2`, free): `0001_init.sql` + `0002_cascade_integrity.sql` applied, verified by SQL, and the deployment reports `backend=postgres supabase-configured`.
+- ⚠️ **Web tier deployed** — https://veyra-theta-gray.vercel.app (Vercel project `veyra`, production, from `main`). Data is durable now; **artefacts are not** (object bytes still land in per-instance `/tmp`), and no browser can run there, so captures need a worker.
 - ⚠️ **`postgresStore()` never run against a live database.**
 - ⚠️ **CI written but not yet executed** on GitHub Actions for this repository.
 - ⚠️ Redis/BullMQ integration is configuration-ready; the durable-queue path currently exercised is the in-process one plus the `jobs` table.
@@ -154,7 +154,7 @@ Not done:
 
 In the order that unblocks the most:
 
-1. **Attach a database and migrate.** Either free a Supabase slot or point `DATABASE_URL` at any Postgres, run `npm run db:migrate`, set `NEXT_PUBLIC_SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`, and add a `postgresStore()` conformance suite run against both backends. This retires the largest unverified surface in the codebase.
+1. ~~**Attach a database and migrate.**~~ **Done for Postgres/Supabase** — project created, both migrations applied and verified, deployment reporting `backend=postgres`, and `tests/store-postgres.it.test.ts` added as the adapter's live conformance suite. What remains: run that suite in CI by adding the two repository secrets (`NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`), and exercise an authenticated write against the deployment. A `DATABASE_URL`/`psql` path exists in `scripts/migrate.ts` for non-Supabase Postgres but has not been exercised.
 2. **Deploy the worker, then the web tier.** `Dockerfile.worker` to a container host with a volume; web to Vercel. Then `npm run smoke -- --base <url>` as the acceptance gate.
 3. **Configure one AI provider** and re-run the smoke test to exercise the model path end to end; capture the disclosure strings in a test fixture.
 4. **Redis-backed queue and rate limits.** Replace the in-process window counters with shared ones, and add a stale-`processing` job reaper (SCALING.md §9, §14).

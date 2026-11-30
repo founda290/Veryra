@@ -250,8 +250,17 @@ export async function capturePage(opts: {
       )
       .catch(() => undefined);
     const title = await page.title().catch(() => '');
-    const sections = opts.extractSections ? ((await page.evaluate(SECTION_SCRIPT)) as CaptureResult['sections']) : [];
-    const profile = (await page.evaluate(PROFILE_SCRIPT)) as CaptureResult['profile'];
+    // SECTION_SCRIPT and PROFILE_SCRIPT are bare `() => {...}` source strings.
+    // page.evaluate treats a string argument as an *expression*, so evaluating
+    // `() => {...}` yields the function value itself, which serialises back to
+    // `undefined` — the function is never called. Wrap each in an IIFE so it is
+    // actually invoked, exactly like the scroll and document-height evaluates
+    // below. Without this, every real capture returned `sections === undefined`
+    // and `profile === undefined`: no sections were stored, the saved profile had
+    // no typography, the audit 500'd and exports crashed reading `.families`.
+    // The unit tests mock the browser, so only this real-browser path exposes it.
+    const sections = opts.extractSections ? ((await page.evaluate('(' + SECTION_SCRIPT + ')()')) as CaptureResult['sections']) : [];
+    const profile = (await page.evaluate('(' + PROFILE_SCRIPT + ')()')) as CaptureResult['profile'];
     const html = await page.content().catch(() => '');
 
     // Measure the document *before* the screenshot so a capture that stops short
