@@ -8,8 +8,9 @@
  * reopen the hole the policy was written to close, and staying closed when the
  * value is absent or malformed is what keeps an unconfigured deployment honest.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { buildCsp } from '../next.config.mjs';
+import { buildCsp } from '../src/lib/csp.mjs';
 
 const SUPABASE = 'https://pczlchgagtyijadpbzqt.supabase.co';
 
@@ -101,5 +102,49 @@ describe('CSP baseline directives', () => {
     for (const part of buildCsp({}).split(';')) {
       expect(part.trim().length, `empty directive in policy`).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('CSP script nonce — the difference between a painted page and a working one', () => {
+  const NONCE = 'w9F3PUFeKjYjB2JU+3OjAw==';
+
+  it("adds the nonce to script-src while keeping 'self' for our own bundles", () => {
+    expect(directives(buildCsp({}, { nonce: NONCE }))['script-src']).toBe(`'self' 'nonce-${NONCE}'`);
+  });
+
+  it("never reaches for 'unsafe-inline' or 'unsafe-eval' to admit inline scripts", () => {
+    const d = directives(buildCsp({}, { nonce: NONCE }));
+    expect(d['script-src']).not.toContain('unsafe-inline');
+    expect(d['script-src']).not.toContain('unsafe-eval');
+  });
+
+  it("keeps 'strict-dynamic' out: it would make the browser ignore 'self' and block /theme-init.js and every bundle", () => {
+    expect(directives(buildCsp({}, { nonce: NONCE }))['script-src']).not.toContain('strict-dynamic');
+  });
+
+  it('places the nonce in script-src and nowhere else', () => {
+    const csp = buildCsp({ NEXT_PUBLIC_SUPABASE_URL: SUPABASE, NODE_ENV: 'production' }, { nonce: NONCE });
+    const carriers = Object.entries(directives(csp))
+      .filter(([, value]) => value.includes(NONCE))
+      .map(([name]) => name);
+    expect(carriers).toEqual(['script-src']);
+  });
+
+  it('emits no nonce source when none is supplied, so an API policy cannot be mistaken for a document policy', () => {
+    expect(directives(buildCsp({}))['script-src']).toBe("'self'");
+  });
+});
+
+describe('the invariant the nonce depends on', () => {
+  it('renders document routes per request rather than prerendering them', () => {
+    // A nonce can only be stamped onto a document rendered *for that request*.
+    // A prerendered route ships HTML baked at build time, so its inline flight-data
+    // scripts carry no nonce, the browser blocks them, React never bootstraps and
+    // every control on the page is dead — while the page still paints correctly and
+    // still answers HTTP 200. No unit test, build warning or API probe can see it;
+    // only a real browser can. Asserting the segment config here is what stops the
+    // app from silently going inert again the day someone re-enables static output.
+    const layout = readFileSync(new URL('../src/app/layout.tsx', import.meta.url), 'utf8');
+    expect(layout, 'src/app/layout.tsx lost its route segment config').toContain("export const dynamic = 'force-dynamic'");
   });
 });

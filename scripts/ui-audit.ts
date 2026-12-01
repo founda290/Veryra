@@ -254,8 +254,47 @@ async function main() {
   await step('script-src keeps unsafe-inline out', async () => {
     const csp = (await fetch(`${BASE}/login`)).headers.get('content-security-policy') || '';
     const script = (csp.split(';').find((d) => d.trim().startsWith('script-src')) || '').trim();
-    assert(script === "script-src 'self'", `script-src is "${script}"`);
-    return script;
+    assert(script.startsWith('script-src'), `no script-src directive in "${csp.slice(0, 120)}"`);
+    assert(!/'unsafe-inline'/.test(script), `script-src allows 'unsafe-inline': ${script}`);
+    assert(!/'unsafe-eval'/.test(script), `script-src allows 'unsafe-eval': ${script}`);
+    assert(script.includes("'self'"), `script-src dropped 'self', which would block our own bundles: ${script}`);
+    // Documents are only interactive if the policy carries a per-request nonce, so
+    // its absence is a failure rather than a stricter policy.
+    assert(
+      /'nonce-[A-Za-z0-9+/=_-]+'/.test(script),
+      `script-src has no nonce — Next's inline flight scripts will be blocked and nothing on the page will work: ${script}`,
+    );
+    return script.replace(/'nonce-[^']+'/, "'nonce-…'");
+  });
+
+  // The check that catches an inert interface over plain HTTP, with no browser
+  // required. Next.js App Router inlines its flight data as <script> tags; if the
+  // policy does not admit them React never bootstraps and every control is dead
+  // while the page still paints perfectly and still returns HTTP 200. That shipped
+  // for five releases because every verification up to that point was HTTP-level.
+  await step('the CSP permits the inline scripts the page ships', async () => {
+    const res = await fetch(`${BASE}/`);
+    const html = await res.text();
+    const csp = res.headers.get('content-security-policy') || '';
+    const script = (csp.split(';').find((d) => d.trim().startsWith('script-src')) || '').trim();
+    const allowed = /'nonce-([^']+)'/.exec(script)?.[1];
+
+    const tags = [...html.matchAll(/<script\b[^>]*>/g)].map((m) => m[0]);
+    const inline = tags.filter((t) => !/\bsrc=/.test(t));
+    if (inline.length === 0) return 'the document ships no inline scripts';
+
+    const bare = inline.filter((t) => !t.includes('nonce="'));
+    assert(
+      bare.length === 0,
+      `${bare.length} of ${inline.length} inline script(s) carry no nonce — the browser blocks them and the page never hydrates: ${(bare[0] ?? '').slice(0, 80)}`,
+    );
+    const shipped = new Set(inline.map((t) => /nonce="([^"]+)"/.exec(t)?.[1]).filter(Boolean));
+    assert(allowed, `the document nonces its inline scripts but script-src names no nonce: ${script}`);
+    assert(
+      shipped.size === 1 && shipped.has(allowed),
+      `the document's nonce (${[...shipped].join(', ')}) does not match script-src's (${allowed})`,
+    );
+    return `${inline.length} inline scripts, all nonced, all matched by script-src`;
   });
 
   const chromium = (await import('@sparticuz/chromium')).default;

@@ -5,6 +5,26 @@ import '@fontsource-variable/jetbrains-mono';
 import './globals.css';
 import { ToastProvider } from '@/components/ui';
 
+/**
+ * Every document route is rendered per request, and this is a security control
+ * rather than a preference.
+ *
+ * Next.js App Router inlines its flight data as `<script>` tags. The CSP refuses
+ * `'unsafe-inline'` for scripts (SECURITY.md §9), so those tags are admitted only
+ * by a per-request nonce — and a nonce can only be stamped onto a document that is
+ * rendered *for that request*. A prerendered page carries HTML baked at build
+ * time, so its inline scripts have no nonce, the browser blocks them, React never
+ * bootstraps and every control on the page is dead. Verified both ways against a
+ * local `next start`: `/login` (dynamic) came back with 15 matching nonce
+ * attributes, `/` (static) came back with none.
+ *
+ * Setting the segment config here inherits it across the whole app instead of
+ * repeating it on six marketing pages. The cost is real and recorded: no CDN-cached
+ * HTML, every request renders. That is the correct trade — a page served from cache
+ * in 40 ms and inert is worth less than one rendered in 90 ms that works.
+ */
+export const dynamic = 'force-dynamic';
+
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'),
   title: { default: 'Veyra — See deeper. Design better.', template: '%s · Veyra' },
