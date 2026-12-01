@@ -219,6 +219,13 @@ npm run ui-audit -- --base http://127.0.0.1:3000
 npm run ui-audit -- --base https://veyra-theta-gray.vercel.app --email <you@example.com> --password '<password>'
 ```
 
+Two rules keep the audit from lying in either direction:
+
+- **Every interaction waits for hydration.** `waitUntil: 'networkidle2'` settles when the network goes quiet, which routinely happens _before_ React is interactive — and an event dispatched at a not-yet-hydrated node is dropped, never replayed. The audit therefore waits for React's own marker on the element it is about to drive, and reports the wait as `hydrated in N ms`. Without this the first CI run failed all six handler-dependent checks while every check needing only HTML and CSS passed: a working button reporting "did nothing".
+- **A gated check is still recorded.** If a navigation fails, the checks behind it are reported as SKIP with the reason rather than disappearing from the summary — eight silently missing steps is the same silent-pass failure mode the audit exists to prevent.
+
+Console failures are collected from both sides. A CSP violation, a 404 on a JS chunk and an uncaught exception are logged by the _browser_ and never pass through `window.console.error`, so an in-page hook alone reports "clean" while the document is inert; the audit listens on the CDP side as well and merges the two.
+
 The HTTP-only checks (bootstrap position, CSP directives, auth mode) run **before** the browser launches, so a host without Chromium still reports them instead of hiding behind the launch failure.
 
 Engine availability is asserted rather than assumed: CI prints `probeEngines()` output before the smoke run, and the smoke test skips capture-dependent steps with a reason when Chromium cannot launch. In the sandbox this build was verified in, the browser layers could not run — Chromium there is missing `libnspr4.so` and exits 127 — so the launch is reported as a FAIL and every browser check as unrun, never as a pass. CI's `browser` job runs them on a GitHub-hosted runner where the libraries resolve.

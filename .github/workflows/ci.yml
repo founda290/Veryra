@@ -276,10 +276,13 @@ jobs:
           set +e
           npm run ui-audit -- --base http://127.0.0.1:3000 2>&1 | tee .data/ui-audit.log
           code=${PIPESTATUS[0]}
-          if [ "$code" -ne 0 ]; then
-            grep -E '✗|Failures:|Skipped checks|passed ·|crashed' .data/ui-audit.log |
-              while IFS= read -r line; do echo "::error title=ui-audit::${line}"; done
-          fi
+          # Publish the whole report as an annotation, not just the failures: the
+          # log artifact lives in Azure blob storage, which is unreachable from
+          # some debugging environments, whereas the annotations API always is.
+          level=notice
+          if [ "$code" -ne 0 ]; then level=error; fi
+          msg=$(tail -n 150 .data/ui-audit.log | sed -e 's/%/%25/g' -e 's/\r$//' | awk '{printf "%s%%0A", $0}')
+          echo "::${level} title=ui-audit::${msg}"
           exit "$code"
 
       # Runs only when a base URL was supplied to workflow_dispatch. This is how
@@ -291,10 +294,10 @@ jobs:
           set +e
           npm run ui-audit -- --base "${{ inputs.ui_audit_url }}" 2>&1 | tee .data/ui-audit-live.log
           code=${PIPESTATUS[0]}
-          if [ "$code" -ne 0 ]; then
-            grep -E '✗|Failures:|Skipped checks|passed ·|crashed' .data/ui-audit-live.log |
-              while IFS= read -r line; do echo "::error title=ui-audit-live::${line}"; done
-          fi
+          level=notice
+          if [ "$code" -ne 0 ]; then level=error; fi
+          msg=$(tail -n 150 .data/ui-audit-live.log | sed -e 's/%/%25/g' -e 's/\r$//' | awk '{printf "%s%%0A", $0}')
+          echo "::${level} title=ui-audit-live::${msg}"
           exit "$code"
         env:
           # Optional: with these set the audit performs a real sign-in and asserts

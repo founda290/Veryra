@@ -18,7 +18,14 @@
  *     the dashboard.
  *
  * Anything that cannot run in the current environment is reported as SKIP with
- * the reason, never as a pass.
+ * the reason, never as a pass — and a check that is gated on an earlier one is
+ * still *recorded* when it cannot run, so it can never quietly disappear from the
+ * summary.
+ *
+ * Every interaction waits for hydration first (`waitHydrated`). `networkidle2`
+ * settles before React is necessarily interactive, and a click on a not-yet-
+ * hydrated node is dropped rather than queued, so without that barrier a working
+ * control reports "did nothing".
  *
  * Usage:
  *   npm run ui-audit -- --base http://127.0.0.1:3000
@@ -44,6 +51,7 @@ const EMAIL = get('--email') || optionalEnv('UI_AUDIT_EMAIL', '');
 const PASSWORD = get('--password') || optionalEnv('UI_AUDIT_PASSWORD', '');
 const CLS_BUDGET = Number(optionalEnv('UI_AUDIT_CLS_BUDGET', '0.1'));
 const NAV_TIMEOUT = Number(optionalEnv('UI_AUDIT_TIMEOUT_MS', '45000'));
+const HYDRATION_TIMEOUT = Number(optionalEnv('UI_AUDIT_HYDRATION_TIMEOUT_MS', '20000'));
 const KEEP = flag('--keep');
 
 const DESKTOP = { width: 1440, height: 900, deviceScaleFactor: 1, isMobile: false, hasTouch: false };
@@ -80,6 +88,49 @@ async function evalAs<T>(page: Page, expression: string): Promise<T> {
   return (await page.evaluate(expression)) as T;
 }
 
+/**
+ * Wait until React has actually hydrated the element, not merely painted it.
+ *
+ * React attaches internal `__reactProps$`/`__reactFiber$` keys to a host node as
+ * it hydrates that node, so their presence is a reliable interactive marker.
+ *
+ * This barrier is not optional. `waitUntil: 'networkidle2'` settles when the
+ * network goes quiet, which routinely happens *before* hydration finishes, and an
+ * event dispatched at a not-yet-hydrated node is dropped on the floor — React does
+ * not replay it. Without this, every interaction check below measures the gap
+ * between paint and hydration instead of the control, and a perfectly working
+ * button reports "did nothing". CI caught exactly that: the first run failed all
+ * six handler-dependent checks while all twelve checks that need only HTML and CSS
+ * passed.
+ *
+ * Returns the milliseconds waited, so the report shows hydration cost rather than
+ * hiding it inside a click.
+ */
+async function waitHydrated(page: Page, selector: string, timeout = HYDRATION_TIMEOUT): Promise<number> {
+  const started = Date.now();
+  await page.waitForFunction(
+    (sel: string) => {
+      const el = document.querySelector(sel);
+      if (!el) return false;
+      return Object.keys(el).some((k) => k.startsWith('__reactProps$') || k.startsWith('__reactFiber$'));
+    },
+    { timeout, polling: 50 },
+    selector,
+  );
+  return Date.now() - started;
+}
+
+/**
+ * A navigation that returns 304 is a success: the document was revalidated against
+ * the server and served from cache. Treating it as a failure made the mobile block
+ * report nothing at all on the second visit to the same URL.
+ */
+function assertLoaded(status: number | undefined, path: string): number {
+  const code = status ?? 0;
+  assert(code === 200 || code === 304, `GET ${path} → HTTP ${code}`);
+  return code;
+}
+
 interface Rect {
   left: number;
   width: number;
@@ -101,13 +152,43 @@ const CONSOLE_ERRORS = `(() => {
   window.__consoleErrors = window.__consoleErrors || [];
   if (!window.__errorHooked) {
     window.__errorHooked = true;
-    const orig = console.error;
-    console.error = function (...a) { window.__consoleErrors.push(a.map(String).join(' ')); return orig.apply(console, a); };
-    window.addEventListener('error', (e) => window.__consoleErrors.push('window.onerror: ' + (e.message || e.type)));
+    window.addEventListener('error', (e) => { if (e.message) window.__consoleErrors.push('window.onerror: ' + e.message); });
     window.addEventListener('unhandledrejection', (e) => window.__consoleErrors.push('unhandledrejection: ' + String(e.reason)));
   }
   return window.__consoleErrors;
 })()`;
+
+/**
+ * Problems the page itself cannot report. A CSP violation, a 404 on a JS chunk and
+ * an uncaught exception are all logged by the *browser*, never through
+ * `window.console.error`, so an in-page hook reports "clean" while the document is
+ * inert and every handler is missing. These are collected on the CDP side instead
+ * and merged into the console checks — without them a blocked script would have
+ * looked like a broken component.
+ */
+const pageIssues = new WeakMap<Page, string[]>();
+
+function issuesFor(page: Page): string[] {
+  return pageIssues.get(page) ?? [];
+}
+
+function attachDiagnostics(page: Page) {
+  const issues: string[] = [];
+  pageIssues.set(page, issues);
+  page.on('pageerror', (e) => issues.push(`pageerror: ${e instanceof Error ? e.message : String(e)}`));
+  page.on('requestfailed', (r) => issues.push(`request failed: ${r.url()} — ${r.failure()?.errorText ?? 'unknown'}`));
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    const text = m.text();
+    if (!issues.some((seen) => seen.includes(text.slice(0, 60)))) issues.push(`console: ${text}`);
+  });
+}
+
+/** Everything wrong with a page: what it reported about itself, plus what the browser saw. */
+async function collectErrors(page: Page): Promise<string[]> {
+  const inPage = await evalAs<string[]>(page, CONSOLE_ERRORS);
+  return [...new Set([...inPage, ...issuesFor(page)])];
+}
 
 interface ClsReport {
   cls: number;
@@ -201,6 +282,7 @@ async function main() {
     const page = await live.newPage();
     await page.setViewport(viewport);
     page.setDefaultTimeout(NAV_TIMEOUT);
+    attachDiagnostics(page);
     // Cumulative layout shift, collected from the very first frame. Console and
     // page errors are collected inside the page (see CONSOLE_ERRORS) so they
     // survive navigation and can be attributed to a specific check.
@@ -242,16 +324,29 @@ async function main() {
   };
 
   // ------------------------------------------------- landing page, desktop
+  const DESKTOP_STEPS = [
+    'the landing page becomes interactive',
+    'no horizontal overflow (desktop)',
+    `layout shift under ${CLS_BUDGET} (desktop)`,
+    'scrollbar gutter is reserved',
+    'header does not move when the theme changes',
+    'no console errors on the landing page',
+  ];
   const desktop = await newPage(DESKTOP);
   const landingStatus = await step('landing page loads', async () => {
     const res = await desktop.goto(`${BASE}/`, { waitUntil: 'networkidle2' });
-    const status = res?.status() ?? 0;
-    assert(status === 200, `GET / → HTTP ${status}`);
+    const status = assertLoaded(res?.status(), '/');
     await desktop.waitForSelector('header', { timeout: NAV_TIMEOUT });
     return `HTTP ${status}`;
   });
 
   if (landingStatus) {
+    // Painted is not interactive. Every click below is meaningless until this passes.
+    await step('the landing page becomes interactive', async () => {
+      const ms = await waitHydrated(desktop, 'button[aria-label^="Switch to"]');
+      return `hydrated in ${ms} ms`;
+    });
+
     await step('no horizontal overflow (desktop)', () => assertNoOverflow(desktop));
     await step(`layout shift under ${CLS_BUDGET} (desktop)`, () => assertNoShift(desktop, 'desktop'));
 
@@ -264,6 +359,7 @@ async function main() {
     await step('header does not move when the theme changes', async () => {
       const before = await evalAs<Rect | null>(desktop, HEADER_RECT);
       assert(before, 'no <header> on the landing page');
+      await waitHydrated(desktop, 'button[aria-label^="Switch to"]');
       await desktop.click('button[aria-label^="Switch to"]');
       await new Promise((r) => setTimeout(r, 250));
       const after = await evalAs<Rect | null>(desktop, HEADER_RECT);
@@ -272,15 +368,20 @@ async function main() {
     });
 
     await step('no console errors on the landing page', async () => {
-      const errors = await evalAs<string[]>(desktop, CONSOLE_ERRORS);
-      assert(errors.length === 0, `${errors.length} console error(s): ${errors.slice(0, 3).join(' | ')}`);
+      const errors = await collectErrors(desktop);
+      assert(errors.length === 0, `${errors.length} console/page error(s): ${errors.slice(0, 3).join(' | ')}`);
       return 'clean';
     });
+  } else {
+    // See the mobile gate: a blocked load reports its checks as unrun, never as absent.
+    const why = results.find((r) => r.step === 'landing page loads')?.detail ?? 'unknown reason';
+    for (const name of DESKTOP_STEPS) record(name, 'skip', `not run — the landing page never rendered: ${why}`);
   }
 
   // ------------------------------------------------------- theme behaviour
   await step('theme toggle flips the painted theme', async () => {
     const before = await evalAs<string>(desktop, `(() => document.documentElement.dataset.theme || 'unset')()`);
+    const ms = await waitHydrated(desktop, 'button[aria-label^="Switch to"]');
     await desktop.click('button[aria-label^="Switch to"]');
     await new Promise((r) => setTimeout(r, 200));
     const after = await evalAs<{ theme: string; stored: string | null }>(
@@ -289,7 +390,7 @@ async function main() {
     );
     assert(after.theme && after.theme !== before, `data-theme stayed "${before}" after clicking (now "${after.theme}")`);
     assert(after.stored === after.theme, `localStorage holds "${after.stored}" but the page painted "${after.theme}"`);
-    return `${before} → ${after.theme}, persisted`;
+    return `${before} → ${after.theme}, persisted (hydrated in ${ms} ms)`;
   });
 
   await step('theme survives a reload with no desync', async () => {
@@ -297,6 +398,10 @@ async function main() {
     assert(expected, 'no stored theme to reload from');
     await desktop.reload({ waitUntil: 'networkidle2' });
     await desktop.waitForSelector('button[aria-label^="Switch to"]');
+    // The server renders the label from getServerSnapshot(), so before hydration
+    // the button can legitimately disagree with the painted theme. Asserting
+    // without this barrier would test the server HTML, not the component.
+    await waitHydrated(desktop, 'button[aria-label^="Switch to"]');
     const state = await evalAs<{ painted: string; label: string | null }>(
       desktop,
       `(() => {
@@ -322,6 +427,11 @@ async function main() {
   });
 
   // ------------------------------------------------------- login form, live
+  await step('the sign-in form becomes interactive', async () => {
+    const ms = await waitHydrated(desktop, '#auth-panel button[type="submit"]');
+    return `hydrated in ${ms} ms`;
+  });
+
   await step('sign-in submit is active with empty fields', async () => {
     const state = await evalAs<{ found: boolean; disabled: boolean | null; noValidate: boolean | null }>(
       desktop,
@@ -406,6 +516,7 @@ async function main() {
       const page = await newPage(DESKTOP);
       try {
         await page.goto(`${BASE}/login`, { waitUntil: 'networkidle2' });
+        await waitHydrated(page, '#auth-panel button[type="submit"]');
         await page.type('#email', EMAIL);
         await page.type('#password', PASSWORD);
         await page.click('#auth-panel button[type="submit"]');
@@ -433,15 +544,33 @@ async function main() {
   );
 
   // ------------------------------------------------- mobile: hamburger menu
+  // Named up front so that a failed load can report them as unrun instead of
+  // dropping them from the summary entirely.
+  const MOBILE_STEPS = [
+    'the mobile shell becomes interactive',
+    `layout shift under ${CLS_BUDGET} (mobile)`,
+    'no horizontal overflow (mobile)',
+    'hamburger is visible and active',
+    'hamburger opens the menu without shifting the header',
+    'open menu locks background scroll',
+    'Escape closes the menu and restores focus',
+    'scroll position survives a menu cycle',
+    'no console errors on mobile',
+  ];
   const mobile = await newPage(MOBILE);
   const mobileLoaded = await step('landing page loads (mobile 390×844)', async () => {
     const res = await mobile.goto(`${BASE}/`, { waitUntil: 'networkidle2' });
-    assert((res?.status() ?? 0) === 200, `GET / → HTTP ${res?.status()}`);
+    const status = assertLoaded(res?.status(), '/');
     await mobile.waitForSelector('header');
-    return `HTTP ${res?.status()}`;
+    return `HTTP ${status}`;
   });
 
   if (mobileLoaded) {
+    await step('the mobile shell becomes interactive', async () => {
+      const ms = await waitHydrated(mobile, 'button[aria-controls="mobile-nav"]');
+      return `hydrated in ${ms} ms`;
+    });
+
     await step(`layout shift under ${CLS_BUDGET} (mobile)`, () => assertNoShift(mobile, 'mobile'));
     await step('no horizontal overflow (mobile)', () => assertNoOverflow(mobile));
 
@@ -542,10 +671,17 @@ async function main() {
     });
 
     await step('no console errors on mobile', async () => {
-      const errors = await evalAs<string[]>(mobile, CONSOLE_ERRORS);
-      assert(errors.length === 0, `${errors.length} console error(s): ${errors.slice(0, 3).join(' | ')}`);
+      const errors = await collectErrors(mobile);
+      assert(errors.length === 0, `${errors.length} console/page error(s): ${errors.slice(0, 3).join(' | ')}`);
       return 'clean';
     });
+  } else {
+    // A gated block must not make its checks vanish. The first CI run lost all
+    // nine of these when the mobile load "failed" on a 304, and the summary said
+    // nothing about them — a silent gap is the failure mode this audit exists to
+    // prevent, so they are recorded with the reason they never ran.
+    const why = results.find((r) => r.step === 'landing page loads (mobile 390×844)')?.detail ?? 'unknown reason';
+    for (const name of MOBILE_STEPS) record(name, 'skip', `not run — the mobile document never rendered: ${why}`);
   }
 
   if (!KEEP) {
