@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ThemeToggle } from './ThemeToggle';
@@ -56,6 +56,7 @@ export function AppNav({ user, projectId, projectName }: { user: NavUser | null;
   const { push } = useToast();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
 
   // Close the mobile menu on navigation. Done during render (React's
   // "adjust state when a prop changes" pattern) so no stale frame is painted.
@@ -75,6 +76,38 @@ export function AppNav({ user, projectId, projectName }: { user: NavUser | null;
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, []);
+
+  /**
+   * While the mobile menu is open the page behind it must not scroll: an
+   * overlay that lets the document drift underneath reads as the whole layout
+   * swaying. Escape closes it and returns focus to the disclosure button.
+   * `scrollbar-gutter: stable` on <html> means locking overflow does not shift
+   * the page sideways either.
+   */
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const { documentElement, body } = document;
+    const scrollY = window.scrollY;
+    const previous = { html: documentElement.style.overflow, body: body.style.overflow };
+    documentElement.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setMobileOpen(false);
+      menuButtonRef.current?.focus();
+    };
+    document.addEventListener('keydown', onKey);
+
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      documentElement.style.overflow = previous.html;
+      body.style.overflow = previous.body;
+      // Restoring overflow can drop the offset in some browsers; put it back.
+      if (window.scrollY !== scrollY) window.scrollTo(0, scrollY);
+    };
+  }, [mobileOpen]);
 
   const commands = useCallback((): Command[] => {
     const base: Command[] = [
@@ -185,7 +218,16 @@ export function AppNav({ user, projectId, projectName }: { user: NavUser | null;
 
       <header
         className="sticky top-0 z-40 border-b backdrop-blur"
-        style={{ borderColor: 'var(--color-border)', background: 'color-mix(in srgb, var(--color-bg) 88%, transparent)' }}
+        style={{
+          borderColor: 'var(--color-border)',
+          background: 'color-mix(in srgb, var(--color-bg) 88%, transparent)',
+          // A sticky element with backdrop-filter is re-rasterised against the
+          // scrolling content beneath it, which reads as the whole bar (and the
+          // controls in it) trembling while scrolling. Promoting it to its own
+          // compositing layer stops that. It has no fixed descendants, so the
+          // containing block this creates changes nothing.
+          transform: 'translateZ(0)',
+        }}
       >
         <div className="mx-auto flex h-14 w-full max-w-[1800px] items-center gap-3 px-3 sm:px-4">
           <Link href={user ? '/dashboard' : '/'} className="flex shrink-0 items-center gap-2" aria-label="Veyra home">
@@ -265,10 +307,12 @@ export function AppNav({ user, projectId, projectName }: { user: NavUser | null;
             )}
             <button
               type="button"
+              ref={menuButtonRef}
               className="btn btn-ghost h-8 w-8 p-0 lg:hidden"
-              aria-label="Toggle navigation"
+              aria-label={mobileOpen ? 'Close navigation' : 'Open navigation'}
               aria-expanded={mobileOpen}
-              onClick={() => setMobileOpen(!mobileOpen)}
+              aria-controls="mobile-nav"
+              onClick={() => setMobileOpen((v) => !v)}
             >
               {mobileOpen ? <IconX size={16} /> : <IconMenu size={16} />}
             </button>
@@ -300,8 +344,15 @@ export function AppNav({ user, projectId, projectName }: { user: NavUser | null;
       </header>
 
       {mobileOpen ? (
-        <div className="fixed inset-0 top-14 z-30 overflow-y-auto lg:hidden" style={{ background: 'var(--color-bg)' }}>
-          <nav aria-label="Mobile" className="flex flex-col gap-0.5 p-3">
+        <div
+          id="mobile-nav"
+          className="fixed inset-0 z-30 overflow-y-auto overscroll-contain lg:hidden"
+          style={{ top: 'var(--header-h)', background: 'var(--color-bg)' }}
+        >
+          {/* `overscroll-contain` stops the menu's own scroll from chaining into
+              the document; the extra bottom padding keeps the last links clear of
+              the fixed workspace tab bar on project routes. */}
+          <nav aria-label="Mobile" className={`flex flex-col gap-0.5 p-3${workspaceLinks.length ? ' pb-24' : ''}`}>
             {(user
               ? [
                   { href: '/dashboard', label: 'Dashboard' },

@@ -1,27 +1,62 @@
 /** @type {import('next').NextConfig} */
 const isProd = process.env.NODE_ENV === 'production';
 
-// Framing is locked down in production. In development the app is routinely
-// viewed through a local proxy or an editor preview iframe on another origin,
-// so a strict frame-ancestors would blank the page. The relaxation is
-// dev-only and documented in SECURITY.md §9.
-const frameAncestors = isProd ? "frame-ancestors 'self'" : 'frame-ancestors *';
+/**
+ * Build the Content-Security-Policy from an environment map.
+ *
+ * The browser talks to Supabase directly for auth (@supabase/ssr's browser client
+ * calls `${NEXT_PUBLIC_SUPABASE_URL}/auth/v1/*`). With `connect-src 'self'` those
+ * requests are blocked before they leave the page, so sign-in and sign-up failed
+ * with a bare network error and no explanation — the form looked broken rather
+ * than misconfigured. Allow exactly that one origin, never a wildcard, and only
+ * when it is genuinely configured: a malformed or absent value stays closed.
+ *
+ * Exported (not just used below) so tests/csp.test.ts can pin the rule against a
+ * fake environment instead of relying on whatever the build happened to see.
+ */
+/**
+ * @param {{ [key: string]: string | undefined }} [env]
+ * @param {{ production?: boolean }} [options]
+ * @returns {string}
+ */
+export function buildCsp(env = process.env, { production = env.NODE_ENV === 'production' } = {}) {
+  const supabaseOrigin = (() => {
+    const url = env.NEXT_PUBLIC_SUPABASE_URL;
+    if (!url) return null;
+    try {
+      const origin = new URL(url).origin;
+      return origin === 'null' ? null : origin;
+    } catch {
+      return null;
+    }
+  })();
+  const connectSrc = ["connect-src 'self'", supabaseOrigin].filter(Boolean).join(' ');
+  // Framing is locked down in production. In development the app is routinely
+  // viewed through a local proxy or an editor preview iframe on another origin,
+  // so a strict frame-ancestors would blank the page (SECURITY.md §9).
+  const frameAncestors = production ? "frame-ancestors 'self'" : 'frame-ancestors *';
 
-const csp = [
-  "default-src 'self'",
-  "base-uri 'self'",
-  "object-src 'none'",
-  frameAncestors,
-  "form-action 'self'",
-  // Images are served from our own API and object storage; remote captures are
-  // rendered server-side, so no third-party image origins are needed.
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  "style-src 'self' 'unsafe-inline'",
-  "script-src 'self'",
-  "connect-src 'self'",
-  'upgrade-insecure-requests',
-].join('; ');
+  return [
+    "default-src 'self'",
+    "base-uri 'self'",
+    "object-src 'none'",
+    frameAncestors,
+    "form-action 'self'",
+    // Images are served from our own API and object storage; remote captures are
+    // rendered server-side, so no third-party image origins are needed.
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "style-src 'self' 'unsafe-inline'",
+    // No 'unsafe-inline' for scripts: the pre-paint theme bootstrap is an
+    // external file in /public precisely so it satisfies this policy
+    // (public/theme-init.js, wired in app/layout.tsx).
+    "script-src 'self'",
+    connectSrc,
+    'upgrade-insecure-requests',
+  ].join('; ');
+}
+
+const csp = buildCsp();
 
 const nextConfig = {
   reactStrictMode: true,

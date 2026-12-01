@@ -31,7 +31,7 @@ Last updated: **2026-11-28**.
 | 6 · Exports & handoff     | ✅ Done                                             | 7 export tests incl. ZIP structure and failure honesty                                                                  |
 | 7 · Production readiness  | ⚠️ Partial                                          | CI green incl. real-Chromium e2e; web tier live on Vercel **on real Postgres + Supabase Storage**; no hosted worker yet |
 
-Totals today: 34 API routes · 19 pages · 26 lib modules · 22 components · 20 tables · 64 skills · 13 device presets · 14 operation types · **210 tests passing** · 14 engineering documents.
+Totals today: 34 API routes · 19 pages · 26 lib modules · 22 components · 20 tables · 64 skills · 13 device presets · 14 operation types · **221 tests passing** · 14 engineering documents.
 
 ---
 

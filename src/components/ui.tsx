@@ -52,7 +52,10 @@ export function Field({
       {children}
       {hint && !error ? <p className="text-xs text-2">{hint}</p> : null}
       {error ? (
-        <p className="text-xs flex items-start gap-1.5" style={{ color: 'var(--color-error)' }} role="alert">
+        // The id lets the control point at its own message with
+        // aria-describedby={`${htmlFor}-error`}, so the reason is announced
+        // rather than only visible.
+        <p id={htmlFor ? `${htmlFor}-error` : undefined} className="text-xs flex items-start gap-1.5" style={{ color: 'var(--color-error)' }} role="alert">
           <IconAlert size={13} className="mt-0.5 shrink-0" />
           {error}
         </p>

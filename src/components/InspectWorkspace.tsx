@@ -181,7 +181,14 @@ export function InspectWorkspace({
   const selectedPage = pages.find((p) => p.id === pageId) ?? null;
 
   const runCompare = useCallback(async () => {
-    if (!active || !compareWith) return;
+    if (!active) {
+      setError('Select a capture to compare.');
+      return;
+    }
+    if (!compareWith) {
+      setError('Choose the capture to compare against in the compare picker first.');
+      return;
+    }
     setBusy('compare');
     setError(null);
     try {
@@ -613,6 +620,7 @@ export function InspectWorkspace({
                     <Button
                       variant="secondary"
                       size="sm"
+                      title={active.saved ? 'Already in saved assets — use Unsave to restore the TTL' : 'Save this capture as a named asset'}
                       disabled={active.saved}
                       onClick={() => {
                         setAssetName(active.name || `${active.devicePreset}-${active.captureType}`);
@@ -705,7 +713,7 @@ export function InspectWorkspace({
                       </Select>
                       <span className="text-xs text-muted">Another capture of the same page — a different device preset, engine or capture type.</span>
                     </div>
-                    <Button variant="primary" size="sm" onClick={() => void runCompare()} disabled={!compareWith || busy !== null} loading={busy === 'compare'}>
+                    <Button variant="primary" size="sm" onClick={() => void runCompare()} disabled={busy !== null} loading={busy === 'compare'}>
                       <IconCompare size={14} /> Run pixel diff
                     </Button>
                   </div>

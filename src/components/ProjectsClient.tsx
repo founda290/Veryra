@@ -260,7 +260,9 @@ export function ProjectsClient({ items, autoOpenNew }: { items: Item[]; autoOpen
             <Button variant="ghost" onClick={() => setCreating(false)} disabled={busy}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={create} loading={busy} disabled={busy || !name.trim()}>
+            {/* Enabled even when the name is empty: create() reports the reason inline.
+            A disabled control cannot explain itself. */}
+            <Button variant="primary" onClick={create} loading={busy} disabled={busy}>
               <IconPlus size={15} /> Create project
             </Button>
           </>

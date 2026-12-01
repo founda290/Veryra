@@ -35,6 +35,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" data-theme="dark" suppressHydrationWarning>
       <body className="min-h-dvh bg-app antialiased">
+        {/* Applied before first paint so a stored light theme never flashes dark.
+            A plain blocking <script>, not next/script: with strategy
+            "beforeInteractive" this build emitted only <link rel="preload"> and
+            injected the script at runtime, which is far too late to prevent the
+            flash. It is an external file because the CSP is `script-src 'self'`,
+            so an inline bootstrap would be blocked outright. First child of
+            <body> means it runs before any content paints; `suppressHydrationWarning`
+            on <html> above covers the attribute it changes before React hydrates. */}
+        {/* eslint-disable-next-line @next/next/no-sync-scripts -- blocking is the
+            entire point: the theme must be applied before first paint, and
+            next/script's beforeInteractive only emitted a preload in this build. */}
+        <script src="/theme-init.js" />
         <ToastProvider>{children}</ToastProvider>
       </body>
     </html>

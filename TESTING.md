@@ -19,36 +19,37 @@ Veyra's test strategy follows one rule: **a test must fail when the product woul
 
 ## 1. Suite at a glance
 
-**17 files · 225 tests · ~4 s** (`npm test`, Node 22, no browser required).
+**18 files · 236 tests · ~4 s** (`npm test`, Node 22, no browser required).
 
-| File                              | Tests | Focus                                                                                                                                                            |
-| --------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/operations.test.ts`        | 25    | Operation schema, CSS generation, injection hardening                                                                                                            |
-| `tests/pipeline.test.ts`          | 20    | Audit → comparison → redesign → export → retention, end to end over the real modules                                                                             |
-| `tests/image.test.ts`             | 19    | sharp decode/convert/thumbnail/crop/compare/bands                                                                                                                |
-| `tests/ssrf.test.ts`              | 17    | IP-range policy incl. IPv6 and transition mechanisms                                                                                                             |
-| `tests/auth.test.ts`              | 15    | Mode selection, HMAC sessions, tampering, production requirements                                                                                                |
-| `tests/url-utils.test.ts`         | 15    | Normalisation, discovery parsing, exclusions, scan-URL validation                                                                                                |
-| `tests/assistant.test.ts`         | 14    | Deterministic instruction parser                                                                                                                                 |
-| `tests/markdown.test.ts`          | 14    | Document renderer incl. escaping guarantees                                                                                                                      |
-| `tests/devices-skills.test.ts`    | 11    | Preset integrity, engine honesty, skill metadata                                                                                                                 |
-| `tests/store-file.test.ts`        | 12    | Ownership scoping, cascade delete, retention, jobs, snapshot isolation                                                                                           |
-| `tests/analysis.test.ts`          | 10    | WCAG contrast, deterministic findings                                                                                                                            |
-| `tests/store-postgres.it.test.ts` | 8     | Live Supabase adapter: jsonb, renames, numeric/timestamptz casts, unique constraints, cascade, owner scoping — **skipped without credentials**                   |
-| `tests/storage.test.ts`           | 9     | Object store, local backend: key-safety (traversal/absolute rejected), round-trip, content-type inference, recursive prefix delete, the probe, backend selection |
-| `tests/storage-remote.it.test.ts` | 7     | Live Supabase Storage: upload/download/verify, upsert, missing→null, idempotent delete, recursive prefix remove, key-safety — **skipped without credentials**    |
-| `tests/runtime.test.ts`           |
-| `tests/logger.test.ts`            | 8     | Redaction and level thresholds                                                                                                                                   |
-| `tests/queue.test.ts`             | 9     | Idempotency, attempts, dead-lettering, worker poll, idle draining                                                                                                |
+| File                              | Tests | Focus                                                                                                                                                                           |
+| --------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/operations.test.ts`        | 25    | Operation schema, CSS generation, injection hardening                                                                                                                           |
+| `tests/pipeline.test.ts`          | 20    | Audit → comparison → redesign → export → retention, end to end over the real modules                                                                                            |
+| `tests/image.test.ts`             | 19    | sharp decode/convert/thumbnail/crop/compare/bands                                                                                                                               |
+| `tests/ssrf.test.ts`              | 17    | IP-range policy incl. IPv6 and transition mechanisms                                                                                                                            |
+| `tests/auth.test.ts`              | 15    | Mode selection, HMAC sessions, tampering, production requirements                                                                                                               |
+| `tests/url-utils.test.ts`         | 15    | Normalisation, discovery parsing, exclusions, scan-URL validation                                                                                                               |
+| `tests/assistant.test.ts`         | 14    | Deterministic instruction parser                                                                                                                                                |
+| `tests/markdown.test.ts`          | 14    | Document renderer incl. escaping guarantees                                                                                                                                     |
+| `tests/devices-skills.test.ts`    | 11    | Preset integrity, engine honesty, skill metadata                                                                                                                                |
+| `tests/store-file.test.ts`        | 12    | Ownership scoping, cascade delete, retention, jobs, snapshot isolation                                                                                                          |
+| `tests/analysis.test.ts`          | 10    | WCAG contrast, deterministic findings                                                                                                                                           |
+| `tests/store-postgres.it.test.ts` | 8     | Live Supabase adapter: jsonb, renames, numeric/timestamptz casts, unique constraints, cascade, owner scoping — **skipped without credentials**                                  |
+| `tests/storage.test.ts`           | 9     | Object store, local backend: key-safety (traversal/absolute rejected), round-trip, content-type inference, recursive prefix delete, the probe, backend selection                |
+| `tests/storage-remote.it.test.ts` | 7     | Live Supabase Storage: upload/download/verify, upsert, missing→null, idempotent delete, recursive prefix remove, key-safety — **skipped without credentials**                   |
+| `tests/runtime.test.ts`           | 12    | Host detection, writable dir, serverless flags, artefact ephemerality                                                                                                           |
+| `tests/csp.test.ts`               | 11    | CSP construction: the Supabase auth origin in `connect-src`, staying closed when unconfigured or malformed, `script-src` never gaining `unsafe-inline`, framing per environment |
+| `tests/logger.test.ts`            | 8     | Redaction and level thresholds                                                                                                                                                  |
+| `tests/queue.test.ts`             | 9     | Idempotency, attempts, dead-lettering, worker poll, idle draining                                                                                                               |
 
-Plus `scripts/smoke.ts` — a live end-to-end test against a running server (§7).
+Plus two live scripts that drive a running server rather than modules: `scripts/smoke.ts` (the API pipeline, §7) and `scripts/ui-audit.ts` (the real interface in a browser, §8).
 
 ---
 
 ## 2. Running the tests
 
 ```bash
-npm test                  # vitest run — all 225 tests (the two live integration suites skip)
+npm test                  # vitest run — all 236 tests (the two live integration suites skip)
 
 # The live Supabase suites — only run where the credentials exist:
 NEXT_PUBLIC_SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
@@ -206,13 +207,21 @@ The SSRF step asserts that `http://127.0.0.1:9/`, `http://[fd00:ec2::254]/latest
 
 ## 8. Browser and visual testing
 
-Three layers, in increasing cost:
+Four layers, in increasing cost:
 
 1. **Deterministic image tests** (`tests/image.test.ts`) — synthetic buffers through real sharp. Fast, offline, and they prove the pixel maths (comparison percentages, masks, bands, crops, conversions).
 2. **Smoke capture** (`npm run smoke`) — a real Chromium render of the fixture site, asserting that captures exist, bytes are PNG, dimensions are non-zero, sections and a profile were extracted, and comparisons produce artefacts.
-3. **Visual regression** — _not implemented._ There is no golden-image comparison of Veyra's own UI. The reason is honest: golden images are brittle across font rendering and platform differences, and the fixture-based diff machinery Veyra ships is for the _target_ site, not for itself. If added, the right shape is a Playwright run over the marketing and workspace pages at two viewports with a per-pixel threshold and committed baselines, skipped when fonts are unavailable.
+3. **UI audit** (`npm run ui-audit`) — real Chromium driving Veyra's own interface, asserting what an API contract cannot express: cumulative layout shift under a 0.1 budget at 1440×900 and 390×844, no horizontal overflow, `scrollbar-gutter: stable` on `<html>`, and the sticky header's geometry **unchanged** when the theme flips or the mobile menu opens (the reported "swaying"). Then the controls themselves: the hamburger opens, locks background scroll, restores the scroll position and closes on Escape with focus returned; the theme bootstrap ships before the first content element and no inline theme script exists (the CSP would block one); the theme toggle changes `data-theme`, persists it, and after a reload the button still describes what is painted; the sign-in submit is **active with empty fields** and answers a click with a `role="alert"` message plus focus on the offending field; the mode tabs are real tabs (`aria-controls`, `aria-labelledby`, arrow keys move focus); and the served `connect-src` allows the Supabase origin whenever Supabase auth is configured — the check that catches a deployment whose browser cannot reach auth at all. With `--email`/`--password` it performs a real sign-in and asserts the dashboard renders. Checks that cannot run in the current environment report SKIP with the reason.
+4. **Visual regression** — _not implemented._ There is no golden-image comparison of Veyra's own UI. The reason is honest: golden images are brittle across font rendering and platform differences, and the fixture-based diff machinery Veyra ships is for the _target_ site, not for itself. If added, the right shape is a Playwright run over the marketing and workspace pages at two viewports with a per-pixel threshold and committed baselines, skipped when fonts are unavailable.
 
-Engine availability is asserted rather than assumed: CI prints `probeEngines()` output before the smoke run, and the smoke test skips capture-dependent steps with a reason when Chromium cannot launch. In the sandbox this build was verified in, layer 2 could not run — `probeEngines()` reports the launch failure and the capture steps report FAIL/SKIP with that reason, which is the intended behaviour, not a silent pass.
+```bash
+npm run ui-audit -- --base http://127.0.0.1:3000
+npm run ui-audit -- --base https://veyra-theta-gray.vercel.app --email <you@example.com> --password '<password>'
+```
+
+The HTTP-only checks (bootstrap position, CSP directives, auth mode) run **before** the browser launches, so a host without Chromium still reports them instead of hiding behind the launch failure.
+
+Engine availability is asserted rather than assumed: CI prints `probeEngines()` output before the smoke run, and the smoke test skips capture-dependent steps with a reason when Chromium cannot launch. In the sandbox this build was verified in, the browser layers could not run — Chromium there is missing `libnspr4.so` and exits 127 — so the launch is reported as a FAIL and every browser check as unrun, never as a pass. CI's `browser` job runs them on a GitHub-hosted runner where the libraries resolve.
 
 ---
 

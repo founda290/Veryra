@@ -462,7 +462,14 @@ export function RedesignWorkspace({
   }
 
   async function renameVariation() {
-    if (!variationId || !renameValue.trim()) return;
+    if (!variationId) {
+      setError('Select a variation to rename.');
+      return;
+    }
+    if (!renameValue.trim()) {
+      setError('Enter a new name for this variation.');
+      return;
+    }
     const json = await call(
       `/api/variations/${variationId}`,
       {
@@ -554,6 +561,9 @@ export function RedesignWorkspace({
             {pages.map((p) => (
               <option key={p.id} value={p.id} disabled={p.status !== 'captured'}>
                 {p.title || p.url.replace(/^https?:\/\//, '').slice(0, 38)}
+                {/* A page with no capture cannot be redesigned — label the reason
+                    rather than offering a row that silently refuses. */}
+                {p.status !== 'captured' ? ` (${p.status})` : ''}
               </option>
             ))}
           </Select>
@@ -783,10 +793,24 @@ export function RedesignWorkspace({
                     >
                       Rename
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => void history('undo')} disabled={!canUndo || busy !== null} aria-label="Undo">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void history('undo')}
+                      disabled={!canUndo || busy !== null}
+                      title={!canUndo ? 'Nothing to undo yet' : 'Undo the last operation'}
+                      aria-label="Undo"
+                    >
                       <IconUndo size={13} />
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => void history('redo')} disabled={!canRedo || busy !== null} aria-label="Redo">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void history('redo')}
+                      disabled={!canRedo || busy !== null}
+                      title={!canRedo ? 'Nothing to redo' : 'Redo the operation you undid'}
+                      aria-label="Redo"
+                    >
                       <IconRedo size={13} />
                     </Button>
                     <Button variant="secondary" size="sm" onClick={() => void renderPreview()} loading={busy === 'render'} disabled={busy !== null}>
@@ -1020,6 +1044,7 @@ export function RedesignWorkspace({
                       variant="secondary"
                       size="sm"
                       disabled={!buildOperation()}
+                      title={!buildOperation() ? 'Complete the operation fields above before adding it to the batch' : 'Add this operation to the batch'}
                       onClick={() => {
                         const op = buildOperation();
                         if (op) setBatch((b) => [...b, op]);
@@ -1033,6 +1058,7 @@ export function RedesignWorkspace({
                       onClick={() => void applyOperations()}
                       loading={busy === 'apply'}
                       disabled={busy !== null || (!batch.length && !buildOperation())}
+                      title={!batch.length && !buildOperation() ? 'Add an operation to the batch, or complete the operation fields first' : undefined}
                     >
                       <IconCheck size={13} /> Apply {batch.length ? `${batch.length} operation(s)` : 'operation'} & render
                     </Button>
@@ -1115,10 +1141,22 @@ export function RedesignWorkspace({
                 ) : (
                   <div className="flex flex-col">
                     <div className="flex flex-wrap items-center gap-1.5 border-b px-2.5 py-2" style={{ borderColor: 'var(--color-border)' }}>
-                      <Button variant="ghost" size="sm" onClick={() => void history('undo')} disabled={!canUndo || busy !== null}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void history('undo')}
+                        disabled={!canUndo || busy !== null}
+                        title={!canUndo ? 'Nothing to undo yet' : 'Undo the last operation'}
+                      >
                         <IconUndo size={12} /> Undo
                       </Button>
-                      <Button variant="ghost" size="sm" onClick={() => void history('redo')} disabled={!canRedo || busy !== null}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void history('redo')}
+                        disabled={!canRedo || busy !== null}
+                        title={!canRedo ? 'Nothing to redo' : 'Redo the operation you undid'}
+                      >
                         <IconRedo size={12} /> Redo
                       </Button>
                       <span className="mono ml-auto text-[10px] text-muted">
@@ -1287,7 +1325,7 @@ export function RedesignWorkspace({
             <Button variant="ghost" onClick={() => setCreateOpen(false)} disabled={busy !== null}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={() => void createVariation(false)} loading={busy === 'create'} disabled={busy !== null || !newName.trim()}>
+            <Button variant="primary" onClick={() => void createVariation(false)} loading={busy === 'create'} disabled={busy !== null}>
               <IconPlus size={14} /> Create variation
             </Button>
           </>
@@ -1342,7 +1380,7 @@ export function RedesignWorkspace({
             <Button variant="ghost" onClick={() => setRenameOpen(false)} disabled={busy !== null}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={() => void renameVariation()} loading={busy === 'rename'} disabled={busy !== null || !renameValue.trim()}>
+            <Button variant="primary" onClick={() => void renameVariation()} loading={busy === 'rename'} disabled={busy !== null}>
               Save
             </Button>
           </>

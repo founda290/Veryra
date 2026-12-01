@@ -162,7 +162,12 @@ export function AuditWorkspace({
   );
 
   async function bulkSet(status: Recommendation['status']) {
-    if (!visible.length) return;
+    // Enabled with an empty list, so say why there is nothing to do instead of
+    // returning silently.
+    if (!visible.length) {
+      setError('No recommendations match the current filters, so there is nothing to update.');
+      return;
+    }
     setBulkBusy(true);
     let ok = 0,
       failed = 0;
@@ -333,7 +338,7 @@ export function AuditWorkspace({
             <IconLayers size={12} /> {scans.find((s) => s.id === activeScanId)?.progress.captured ?? 0} total
           </div>
 
-          <Button type="submit" variant="primary" size="lg" loading={busy} disabled={busy || !pageId}>
+          <Button type="submit" variant="primary" size="lg" loading={busy} disabled={busy}>
             <IconSpark size={16} /> Run audit
           </Button>
           <p className="text-xs text-muted">
@@ -415,10 +420,10 @@ export function AuditWorkspace({
                   </div>
                   <div className="ml-auto flex flex-wrap items-center gap-1.5">
                     <span className="mono text-[10px] text-muted">{visible.length} shown</span>
-                    <Button variant="ghost" size="sm" onClick={() => void bulkSet('accepted')} disabled={bulkBusy || !visible.length} loading={bulkBusy}>
+                    <Button variant="ghost" size="sm" onClick={() => void bulkSet('accepted')} disabled={bulkBusy} loading={bulkBusy}>
                       <IconCheck size={13} /> Accept all shown
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => void bulkSet('dismissed')} disabled={bulkBusy || !visible.length}>
+                    <Button variant="ghost" size="sm" onClick={() => void bulkSet('dismissed')} disabled={bulkBusy}>
                       Dismiss all shown
                     </Button>
                   </div>

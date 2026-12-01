@@ -256,7 +256,8 @@ Two further facts about the live database, both by design and both worth stating
 
 ```
 default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
-img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self';
+img-src 'self' data: blob:; font-src 'self' data:;
+connect-src 'self' https://<project-ref>.supabase.co (only when Supabase is configured);
 frame-ancestors 'self' (production) ; base-uri 'self'; form-action 'self'; object-src 'none'
 ```
 
@@ -264,7 +265,18 @@ Plus `Strict-Transport-Security` (production only — HSTS on a plain-HTTP dev s
 
 **Framing.** In production the policy is `frame-ancestors 'self'` together with `X-Frame-Options: SAMEORIGIN`. In development both are relaxed (`frame-ancestors *`, no `X-Frame-Options`) because the app is routinely viewed through a local proxy or an editor preview iframe on another origin; a strict directive there would render a blank page. The relaxation is gated on `NODE_ENV !== 'production'`, and `allowedDevOrigins` (dev-server asset/HMR origins) is likewise dev-only and configurable via `VEYRA_ALLOWED_DEV_ORIGINS`.
 
-Consequences the codebase respects: no CDN scripts, no third-party analytics, no external fonts (Inter/Manrope/JetBrains Mono are self-hosted `@fontsource-variable` packages), and all images come from same-origin API routes. `'unsafe-inline'` for styles is required by the CSS-in-attribute approach used for design tokens; inline **scripts** are not permitted.
+Consequences the codebase respects: no CDN scripts, no third-party analytics, no external fonts (Inter/Manrope/JetBrains Mono are self-hosted `@fontsource-variable` packages), and all images come from same-origin API routes. `'unsafe-inline'` for styles is required by the CSS-in-attribute approach used for design tokens; inline **scripts** are not permitted — which is why the pre-paint theme bootstrap is an external same-origin file (`public/theme-init.js`) rather than an inline snippet.
+
+**Why `connect-src` names the Supabase origin.** Sign-in and sign-up are performed by `@supabase/ssr`'s **browser** client, which calls `${NEXT_PUBLIC_SUPABASE_URL}/auth/v1/*` directly from the page. Under a bare `connect-src 'self'` the browser refused every one of those requests, so authentication failed with an opaque network error and the login form looked broken rather than misconfigured. `buildCsp()` therefore appends exactly one origin, derived from `NEXT_PUBLIC_SUPABASE_URL`:
+
+- never a wildcard, never `*.supabase.co` — one configured project host or nothing;
+- only the **origin**: a configured URL with a path contributes no path to the policy;
+- **closed by default**: an unset, empty or malformed value leaves `connect-src 'self'`, so an unconfigured deployment is not silently widened;
+- no other directive is widened for it — artefacts still come from same-origin API routes, so the Supabase host never appears in `img-src`.
+
+`tests/csp.test.ts` (11 tests) pins all four rules, and `scripts/ui-audit.ts` asserts the **served** header: whenever `/api/auth/session` reports Supabase auth configured, `connect-src` must allow a `https://<ref>.supabase.co` origin — that is the check which catches a live deployment whose browser cannot reach auth.
+
+**The policy is baked at build time.** Next.js evaluates `headers()` during `next build` and serialises the result into `.next/routes-manifest.json`; `next start` serves that value. `NEXT_PUBLIC_SUPABASE_URL` must therefore be present in the **build** environment (on Vercel it is, and being a `NEXT_PUBLIC_` variable it is inlined into the client bundle anyway). Adding it only at runtime leaves `connect-src 'self'` in place and authentication broken until the next build — verified locally by rebuilding with and without the variable and reading both manifests.
 
 ### Rendered content
 

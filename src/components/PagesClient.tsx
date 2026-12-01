@@ -110,6 +110,12 @@ export function PagesClient({
   async function recapture() {
     if (!recaptureFor) return;
     setError(null);
+    // The dialog's confirm button is enabled, so an empty selection has to
+    // explain itself rather than posting an unusable request.
+    if (!rcDevices.length || !rcEngines.length || !rcTypes.length) {
+      setError('Select at least one device, one engine and one capture type to re-capture.');
+      return;
+    }
     setBusy(true);
     try {
       const res = await fetch(`/api/projects/${projectId}/pages/${recaptureFor.id}/recapture`, {
@@ -371,7 +377,7 @@ export function PagesClient({
                             variant="ghost"
                             size="sm"
                             className="h-6 w-6 p-0"
-                            title="Re-capture this page"
+                            title={p.status === 'blocked' ? 'This page was blocked during the scan, so it cannot be re-captured' : 'Re-capture this page'}
                             aria-label={`Re-capture ${p.url}`}
                             disabled={p.status === 'blocked'}
                             onClick={() => {
@@ -405,12 +411,7 @@ export function PagesClient({
             <Button variant="ghost" onClick={() => setRecaptureFor(null)} disabled={busy}>
               Cancel
             </Button>
-            <Button
-              variant="primary"
-              onClick={() => void recapture()}
-              loading={busy}
-              disabled={busy || !rcDevices.length || !rcEngines.length || !rcTypes.length}
-            >
+            <Button variant="primary" onClick={() => void recapture()} loading={busy} disabled={busy}>
               <IconRefresh size={14} /> Queue capture tasks
             </Button>
           </>
