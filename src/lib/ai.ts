@@ -3,6 +3,7 @@
 // Nothing here fabricates results. If no provider/model is configured or every
 // eligible provider fails, callers receive an explicit AiUnavailableError and the
 // UI reports it. Deterministic analysis (src/lib/analysis.ts) works without AI.
+import { createHash } from 'node:crypto';
 import { logger } from './logger';
 import { getStore, uid, nowIso } from './store';
 
@@ -47,6 +48,12 @@ export interface AiRequest {
   temperature?: number;
   ownerId?: string;
   projectId?: string | null;
+  /**
+   * Opt in to response caching. Only for deterministic, content-addressed
+   * requests (audit narratives) — never for conversational turns, where the
+   * same prompt text legitimately needs a fresh answer.
+   */
+  cache?: boolean;
 }
 
 export interface AiResponse {
@@ -57,6 +64,8 @@ export interface AiResponse {
   latencyMs: number;
   estimatedCost: number;
   finishReason: string | null;
+  /** True when served from the response cache: no provider call was made and no usage was recorded. */
+  cached?: boolean;
 }
 
 // ---- configuration -------------------------------------------------------
@@ -165,6 +174,97 @@ export function aiStatus(): {
   };
 }
 
+// ---- per-user daily token budget -----------------------------------------
+// Units are tokens (input + output), the same value recorded in usage_events.
+// 0 disables the gate. The limit is read per call and the spend comes from the
+// store, so the gate holds across replicas and honours a changed limit without
+// a restart — a per-process counter would do neither.
+function dailyTokenBudget(): number {
+  return Number(process.env.AI_DAILY_TOKEN_BUDGET ?? 500_000);
+}
+
+function startOfUtcDay(): string {
+  const d = new Date();
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString();
+}
+
+export interface AiBudgetStatus {
+  limit: number;
+  used: number;
+  remaining: number;
+  exhausted: boolean;
+}
+
+export async function aiBudgetStatus(ownerId: string): Promise<AiBudgetStatus> {
+  const limit = dailyTokenBudget();
+  if (!limit || limit <= 0) {
+    return { limit: 0, used: 0, remaining: Number.POSITIVE_INFINITY, exhausted: false };
+  }
+  const used = await getStore().sumUsageUnits(ownerId, startOfUtcDay());
+  return {
+    limit,
+    used,
+    remaining: Math.max(0, limit - used),
+    exhausted: used >= limit,
+  };
+}
+
+// ---- response cache -------------------------------------------------------
+// Keyed by a hash of everything that determines the completion: task, prompts,
+// image bytes, sampling settings and schema. Only requests that opt in via
+// `cache: true` are cached, and a hit is disclosed on the response so a caller
+// can never mistake it for a fresh provider call.
+const CACHE_MAX_ENTRIES = Number(process.env.AI_CACHE_MAX_ENTRIES || 200);
+const CACHE_TTL_MS = Number(process.env.AI_CACHE_TTL_MS || 3_600_000);
+const responseCache = new Map<string, { expiresAt: number; res: AiResponse }>();
+
+function cacheKey(req: AiRequest): string | null {
+  if (!req.cache) return null;
+  const hash = createHash('sha256');
+  hash.update(req.task);
+  hash.update('\u0000');
+  hash.update(req.system);
+  hash.update('\u0000');
+  hash.update(req.user);
+  hash.update('\u0000');
+  for (const img of req.images ?? []) hash.update(img.data);
+  hash.update('\u0000');
+  hash.update(
+    JSON.stringify({
+      schema: req.responseSchema ?? null,
+      maxTokens: req.maxTokens ?? null,
+      temperature: req.temperature ?? null,
+    }),
+  );
+  return hash.digest('hex');
+}
+
+function cacheGet(key: string): AiResponse | null {
+  const hit = responseCache.get(key);
+  if (!hit) return null;
+  if (Date.now() >= hit.expiresAt) {
+    responseCache.delete(key);
+    return null;
+  }
+  // Refresh recency so the oldest entries are the ones evicted first.
+  responseCache.delete(key);
+  responseCache.set(key, hit);
+  return { ...hit.res, cached: true };
+}
+
+function cachePut(key: string, res: AiResponse): void {
+  responseCache.set(key, { expiresAt: Date.now() + CACHE_TTL_MS, res: { ...res, cached: false } });
+  while (responseCache.size > CACHE_MAX_ENTRIES) {
+    const oldest = responseCache.keys().next().value;
+    if (oldest === undefined) break;
+    responseCache.delete(oldest);
+  }
+}
+
+export function resetAiCache(): void {
+  responseCache.clear();
+}
+
 // ---- circuit breaker -----------------------------------------------------
 interface BreakerState {
   failures: number;
@@ -264,11 +364,28 @@ async function callOpenAiCompatible(c: RouteCandidate, req: AiRequest): Promise<
  * fallback is never silent, and never switches to an unapproved paid provider.
  */
 export async function runAi(req: AiRequest, opts: { allowFallback?: boolean; preferredModel?: string } = {}): Promise<AiResponse> {
+  const key = cacheKey(req);
+  if (key) {
+    const hit = cacheGet(key);
+    if (hit) {
+      logger.info('ai', 'cache hit', { task: req.task, tokens: hit.usage.inputTokens + hit.usage.outputTokens });
+      return hit;
+    }
+  }
   if (!providers().length) {
     throw new AiUnavailableError(
       'no AI provider configured',
       'Set VEYRA_AI_PROVIDERS or OPENAI_COMPATIBLE_* environment variables — see AI-ORCHESTRATION.md',
     );
+  }
+  if (req.ownerId) {
+    const budget = await aiBudgetStatus(req.ownerId);
+    if (budget.exhausted) {
+      throw new AiUnavailableError(
+        'daily token budget exhausted',
+        `Owner used ${budget.used} of ${budget.limit} daily tokens. The limit is set by AI_DAILY_TOKEN_BUDGET and resets at 00:00 UTC.`,
+      );
+    }
   }
   const primary = routeModel(req.task, opts.preferredModel);
   if (!primary) {
@@ -292,6 +409,7 @@ export async function runAi(req: AiRequest, opts: { allowFallback?: boolean; pre
     for (let attempt = 1; attempt <= (c.provider.maxRetries ?? 2); attempt++) {
       try {
         const res = await callOpenAiCompatible(c, req);
+        if (key) cachePut(key, res);
         if (req.ownerId) {
           await getStore().addUsage({
             id: uid(),

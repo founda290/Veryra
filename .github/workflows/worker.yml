@@ -1,0 +1,128 @@
+# Browser worker on a GitHub-hosted runner — the no-Docker deployment path.
+#
+# A serverless host (Vercel) cannot run a browser, so captures are drained by
+# this workflow: it checks out the repo, installs Chromium's runtime libraries
+# and runs workers/browser-worker.ts against the same database as the web tier.
+# The run is bounded by WORKER_MAX_RUNTIME_MS so it always terminates cleanly
+# (drain, then exit 0), which a scheduled job requires.
+#
+# Cron is deliberately commented out: on a public repository a schedule consumes
+# Actions minutes around the clock even when there is nothing to drain. Enable
+# it only when queue volume justifies it — `workflow_dispatch` is always
+# available for on-demand drains, and /api/admin/maintenance or any monitor can
+# trigger it via `gh workflow run worker.yml`.
+#
+# Required repository secrets (Settings → Secrets and variables → Actions):
+#   NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY  — the database the
+#     worker drains from (same project the web tier uses).
+#   SUPABASE_STORAGE_BUCKET — so captured artefacts land in object storage
+#     rather than the runner's ephemeral disk. Without it the run still works,
+#     but artefacts die with the runner, so it is required here.
+#   SESSION_SECRET — any long random string; the worker does not serve HTTP but
+#     the runtime expects it to be set.
+#
+# Nothing is echoed; the repository is public.
+
+name: Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_runtime_minutes:
+        description: 'Minutes to drain before a graceful stop (max 55).'
+        required: false
+        default: '25'
+  # schedule:
+  #   - cron: '*/30 * * * *'
+
+concurrency:
+  group: veyra-worker
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+  VEYRA_LOG_LEVEL: info
+
+jobs:
+  drain:
+    name: Drain the capture queue
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Check credentials
+        id: creds
+        run: |
+          missing=0
+          for v in NEXT_PUBLIC_SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY SUPABASE_STORAGE_BUCKET; do
+            if [ -z "${!v}" ]; then echo "::error title=Missing secret::$v is not set"; missing=1; fi
+          done
+          if [ "$missing" -eq 1 ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "The worker cannot drain a queue it cannot see. Add the secrets listed above and re-run."
+          else
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Chromium runtime libraries
+        if: steps.creds.outputs.available == 'true'
+        run: |
+          # Best-effort: GitHub runners ship these libraries preinstalled; this
+          # exists for runner images that lack them (t64 renames on 24.04).
+          sudo apt-get update || echo "::warning::apt-get update failed; relying on runner-preinstalled libraries"
+          pkgs="libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2
+                libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2
+                libgbm1 libpango-1.0-0 libcairo2 libasound2 libatspi2.0-0
+                fonts-liberation"
+          resolved=""
+          for p in $pkgs; do
+            if apt-cache show "$p" >/dev/null 2>&1; then
+              resolved="$resolved $p"
+            elif apt-cache show "${p}t64" >/dev/null 2>&1; then
+              resolved="$resolved ${p}t64"
+            fi
+          done
+          sudo apt-get install -y --no-install-recommends $resolved ||
+            echo "::warning::apt install incomplete; the launch probe below is the real gate"
+
+      - name: Resolve runtime budget
+        id: budget
+        run: |
+          minutes="${{ github.event.inputs.max_runtime_minutes }}"
+          case "$minutes" in '' | *[!0-9]*) minutes=25 ;; esac
+          if [ "$minutes" -gt 55 ]; then minutes=55; fi
+          echo "ms=$((minutes * 60000))" >> "$GITHUB_OUTPUT"
+          echo "Draining for ${minutes} minutes, then a graceful stop."
+
+      - name: Probe Chromium
+        if: steps.creds.outputs.available == 'true'
+        run: npx tsx scripts/probe-engines.ts
+
+      - name: Drain the queue
+        if: steps.creds.outputs.available == 'true'
+        run: npm run worker
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_STORAGE_BUCKET: ${{ secrets.SUPABASE_STORAGE_BUCKET }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          WORKER_MAX_RUNTIME_MS: ${{ steps.budget.outputs.ms }}
+
+      - name: Report
+        if: always()
+        run: |
+          if [ "${{ steps.creds.outputs.available }}" != "true" ]; then
+            echo "::notice title=Worker skipped::Repository secrets are not configured."
+          fi

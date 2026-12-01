@@ -326,7 +326,9 @@ Cost is computed from the model's declared `costPer1kInput`/`costPer1kOutput`. A
 
 `/settings/usage` shows requests, units and estimated cost overall and per `provider/model`, plus recent calls. Current ceilings that bound AI spend indirectly: 20 assistant turns/user/min, 20 project creations/user/min, 2 active scans/user, 40 pages and 240 captures per scan.
 
-There is **no hard per-user token budget** yet — see §14.
+There is also a **hard per-user daily token budget**: `runAi` refuses a request — before any provider call — when the owner's `usage_events` tokens since 00:00 UTC have reached `AI_DAILY_TOKEN_BUDGET` (default 500,000; `0` disables the gate). The refusal is an `AiUnavailableError` with reason `daily token budget exhausted` and the numbers in `detail`, so routes surface it exactly like a provider outage, with an honest cause. Because the spend is read from the store, the gate holds across replicas and honours a changed limit without a restart.
+
+**Response caching (opt-in).** A request with `cache: true` — used by audit narratives, never by conversational turns — is keyed by a SHA-256 of the task, both prompts, every image's bytes, the response schema and the sampling settings. A hit returns the original completion with `cached: true`, writes no `usage_events` row (no tokens were spent) and logs `cache hit`. Bounded by `AI_CACHE_TTL_MS` (default 1 h) and `AI_CACHE_MAX_ENTRIES` (default 200, oldest evicted); `resetAiCache()` clears it. An unchanged re-audit therefore costs nothing; any change to the measured profile, findings or capture changes the key.
 
 ---
 
@@ -368,8 +370,8 @@ Two rules the code enforces: a failure never yields a fabricated result, and a p
 
 1. **OpenAI-compatible API only.** Anthropic-native, Gemini-native and Bedrock message formats are not implemented; they work through an OpenAI-compatible gateway (OpenRouter, LiteLLM, vLLM). Adding a native adapter means a second `call*` function and a `flavour` field on the provider config.
 2. **No streaming.** Replies arrive complete. For long narratives the UI shows a busy state rather than tokens.
-3. **No hard token or cost budget per user.** Usage is measured and reported, but not capped. A quota gate belongs in `runAi` before the call, reading `usage_events`.
-4. **No response caching.** Repeated identical audit narratives re-run the model.
+3. **Cost budget is token-denominated only.** The gate caps tokens per user per UTC day (`AI_DAILY_TOKEN_BUDGET`); there is no currency-denominated budget and no per-project budget yet.
+4. **Response cache is per process.** With multiple replicas, identical narratives may be re-run once per replica; a shared cache needs Redis.
 5. **Circuit breaker state is per process.** With multiple replicas each learns independently; a shared breaker needs Redis.
 6. **`strict: false` on the JSON schema.** Some providers reject `strict: true` with complex schemas, so output is validated in code rather than guaranteed by the provider. That is why `validateOperation` is the boundary.
 7. **Vision critique is capability-gated but not deeply used.** The pipeline can send a capture to a `vision` model; the audit narrative currently relies on measured values, so vision adds description rather than new measurement.

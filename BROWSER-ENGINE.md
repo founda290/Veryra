@@ -32,7 +32,7 @@ Everything visual in Veyra comes from a real browser render. This document descr
 
 ```
 Engine "firefox" is not available in this worker. Chromium is available;
-Firefox/WebKit require the Playwright Docker worker (see BROWSER-ENGINE.md).
+Firefox/WebKit require a worker environment with the Playwright builds installed (see BROWSER-ENGINE.md §12).
 ```
 
 The task row keeps that message, the scan counts it as `failed`, and the UI shows the engine list with availability. Veyra never renders Firefox work in Chromium and reports it as Firefox.
@@ -238,13 +238,13 @@ libcairo2 libasound2 libatspi2.0-0 libx11-6 libxcb1 libxext6 libxi6 libxtst6
 fonts-liberation fonts-dejavu-core
 ```
 
-> **Do not stub these libraries.** In an earlier restricted sandbox Chromium was made to launch by pointing `LD_LIBRARY_PATH` at placeholder objects built with `gcc -shared` (`libnss3.so`, `libnssutil3.so`, `libsmime3.so`, `libssl3.so`, `libnspr4.so`, `libplc4.so`, `libplds4.so`). That was a development expedient only: it produced a browser that started but had **no working TLS**, so every real HTTPS capture failed. A production image must install the genuine packages, as `Dockerfile` and `Dockerfile.worker` do.
+> **Do not stub these libraries.** In an earlier restricted sandbox Chromium was made to launch by pointing `LD_LIBRARY_PATH` at placeholder objects built with `gcc -shared` (`libnss3.so`, `libnssutil3.so`, `libsmime3.so`, `libssl3.so`, `libnspr4.so`, `libplc4.so`, `libplds4.so`). That was a development expedient only: it produced a browser that started but had **no working TLS**, so every real HTTPS capture failed. A production host must install the genuine packages — the CI `browser` job and the worker workflow (`.github/workflows/worker.yml`) do exactly that.
 
 > **Current sandbox: no browser at all.** As of this build the same trick no longer helps — the binary `@sparticuz/chromium` extracts (`/tmp/chromium`, 65 MB) dies immediately with `SIGBUS` and an empty stderr, with and without the stubs on `LD_LIBRARY_PATH`, and Playwright's download host is outside the egress allowlist. Capture therefore fails loudly: a live scan of `https://example.com/` completed discovery, queued 4 tasks and finished `failed` with `errorSummary: "1 of 1 page(s) failed: https://example.com/ (capture-error)"`. Nothing is simulated in its place. `npm run smoke` reports those steps as FAIL/SKIP with the real reason; CI's `smoke-real-chromium` job runs on a GitHub runner where the libraries install normally.
 
 **Fonts.** Without `fonts-liberation`/`dejavu`, captures render with fallback metrics and text measurement drifts. The images install them; a bare Node image will not.
 
-**Memory.** Budget ~350–800 MB per concurrent render. `WORKER_CONCURRENCY` (default 2) bounds simultaneous renders per process; `docker-compose.yml` caps the worker at 2 GB.
+**Memory.** Budget ~350–800 MB per concurrent render. `WORKER_CONCURRENCY` (default 2) bounds simultaneous renders per process; the recommended worker cap is 2 GB (DEPLOYMENT.md §4.2).
 
 **Non-root.** Both images run as uid 1001 with `tini` as PID 1. Chromium is launched with `--no-sandbox --disable-setuid-sandbox`, which is the standard container configuration; running as an unprivileged user is the compensating control, and `/dev/shm` should be sized adequately (or `--disable-dev-shm-usage` added) on hosts with a small default.
 
@@ -287,9 +287,9 @@ Full detail in [SECURITY.md](SECURITY.md) §2–3. Browser-specific points:
 
 The job contract already carries `browserEngine` per task, and the DB constrains it to `('chromium','firefox','webkit')`. To make them real:
 
-1. In `Dockerfile.worker`, install Playwright and its browser builds:
-   ```dockerfile
-   RUN npm i -D playwright && npx playwright install --with-deps firefox webkit
+1. In the worker environment, install Playwright and its browser builds:
+   ```bash
+   npm i -D playwright && npx playwright install --with-deps firefox webkit
    ```
 2. Add a `playwrightCapture(opts)` path in `src/lib/browser.ts` mirroring `CaptureResult` (same fields, same partial detection, same section/profile scripts — they are plain JS and engine-agnostic).
 3. Dispatch on `opts.engine` in `capturePage`; keep the current throw as the default branch so an unimplemented engine still fails loudly.

@@ -16,6 +16,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "worker": "tsx workers/browser-worker.ts",
+    "probe": "tsx scripts/probe-engines.ts",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
     "smoke": "tsx scripts/smoke.ts",

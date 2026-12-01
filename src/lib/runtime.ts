@@ -39,7 +39,7 @@ export function writableDir(): string {
 
 export const NO_BROWSER_MESSAGE =
   'Capture is unavailable on this host: serverless functions cannot run a browser. ' +
-  'Run workers/browser-worker.ts (Docker, VM or a hosted browser endpoint) against the same database and captures execute there.';
+  'Run workers/browser-worker.ts (a GitHub Actions worker, a VM or a hosted browser endpoint) against the same database and captures execute there.';
 
 /**
  * Warnings that must reach operators and users rather than staying in a doc:

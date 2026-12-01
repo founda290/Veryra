@@ -199,3 +199,43 @@ describe('store job queries', () => {
     expect(await store.findJobByIdempotencyKey('nope')).toBeNull();
   });
 });
+
+describe('stale processing reaper', () => {
+  const STALE = 15 * 60 * 1000;
+  const staleIso = () => new Date(Date.now() - STALE - 60_000).toISOString();
+  const freshIso = () => new Date().toISOString();
+
+  it('re-queues a job left in processing past the stale window, preserving its attempts', async () => {
+    const stuck = await insertJob({ status: 'processing', attempts: 1, maxAttempts: 3, updatedAt: staleIso() });
+    const fresh = await insertJob({ status: 'processing', attempts: 1, maxAttempts: 3, updatedAt: freshIso() });
+    const done = await insertJob({ status: 'completed', attempts: 1, updatedAt: staleIso() });
+
+    const { reapStaleJobs } = await import('@/lib/queue');
+    const result = await reapStaleJobs();
+    expect(result.reclaimed).toBe(1);
+
+    expect((await store.getJob(stuck.id))?.status).toBe('queued');
+    expect((await store.getJob(stuck.id))?.attempts).toBe(1);
+    expect((await store.getJob(stuck.id))?.error).toMatch(/stale in processing/);
+    expect((await store.getJob(fresh.id))?.status).toBe('processing');
+    expect((await store.getJob(done.id))?.status).toBe('completed');
+  });
+
+  it('dead-letters a stale job whose attempt budget is already exhausted', async () => {
+    const stuck = await insertJob({ status: 'processing', attempts: 3, maxAttempts: 3, updatedAt: staleIso() });
+    const { reapStaleJobs } = await import('@/lib/queue');
+    const result = await reapStaleJobs();
+    expect(result.reclaimed).toBe(0);
+    const job = await store.getJob(stuck.id);
+    expect(job?.status).toBe('dead');
+    expect(job?.error).toMatch(/attempt budget exhausted/);
+  });
+
+  it('the re-queued job becomes visible to the worker poll again', async () => {
+    await insertJob({ status: 'processing', attempts: 1, maxAttempts: 3, updatedAt: staleIso(), idempotencyKey: 'reap-1' });
+    const { reapStaleJobs } = await import('@/lib/queue');
+    await reapStaleJobs();
+    const queued = await store.listQueuedJobs(10);
+    expect(queued.some((j) => j.idempotencyKey === 'reap-1')).toBe(true);
+  });
+});

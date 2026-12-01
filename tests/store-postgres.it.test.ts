@@ -272,6 +272,73 @@ describeLive('Postgres adapter (live Supabase)', () => {
     expect(Number.isFinite(new Date(done!.updatedAt).getTime())).toBe(true);
   });
 
+  it('sums usage units per owner since a timestamp and finds stale processing jobs', async () => {
+    const { s, uid, nowIso } = await store();
+    const yesterday = new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString();
+    await s.addUsage({
+      id: uid(),
+      ownerId: OWNER,
+      projectId: null,
+      operation: 'text',
+      provider: 'it',
+      model: 'test-model',
+      units: 400,
+      estimatedCost: 0,
+      createdAt: nowIso(),
+    });
+    await s.addUsage({
+      id: uid(),
+      ownerId: OWNER,
+      projectId: null,
+      operation: 'text',
+      provider: 'it',
+      model: 'test-model',
+      units: 250,
+      estimatedCost: 0,
+      createdAt: yesterday,
+    });
+    await s.addUsage({
+      id: uid(),
+      ownerId: OTHER,
+      projectId: null,
+      operation: 'text',
+      provider: 'it',
+      model: 'test-model',
+      units: 999,
+      estimatedCost: 0,
+      createdAt: nowIso(),
+    });
+
+    expect(await s.sumUsageUnits(OWNER, new Date(Date.now() - 60_000).toISOString())).toBe(400);
+    expect(await s.sumUsageUnits(OWNER, yesterday)).toBe(650);
+    expect(await s.sumUsageUnits(OTHER, new Date(Date.now() - 60_000).toISOString())).toBe(999);
+
+    // Stale query: a fresh claim is inside the window only when the cutoff is
+    // in the future. (The jobs_updated_at trigger owns updated_at on Postgres,
+    // so a genuinely old row cannot be synthesised here.)
+    const job: JobRecord = {
+      id: uid(),
+      type: 'image-processing',
+      ownerId: OWNER,
+      projectId,
+      scanId: null,
+      priority: 5,
+      attempts: 1,
+      maxAttempts: 3,
+      status: 'processing',
+      idempotencyKey: `it-${uid()}`,
+      payload: {},
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+      error: null,
+    };
+    await s.addJob(job);
+    expect(await s.listStaleProcessingJobs(new Date(Date.now() - 60 * 60 * 1000).toISOString(), 50)).toEqual([]);
+    const stale = await s.listStaleProcessingJobs(new Date(Date.now() + 60 * 60 * 1000).toISOString(), 50);
+    expect(stale.some((j) => j.id === job.id)).toBe(true);
+    await s.updateJob({ ...job, status: 'completed', error: null, updatedAt: nowIso() });
+  });
+
   it('cascades a project delete through scans, pages, tasks and screenshots', async () => {
     const { s } = await store();
     const scans = await s.listScans(projectId, OWNER);

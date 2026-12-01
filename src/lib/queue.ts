@@ -1,5 +1,5 @@
 // Job queue.
-// Production: Redis + BullMQ (see docker-compose.yml, workers/browser-worker.ts).
+// Production: Redis + BullMQ (see SCALING.md §9, workers/browser-worker.ts).
 // Default: in-process queue with the same job contract — concurrency-limited,
 // retry with exponential backoff + jitter, idempotency keys, dead-letter state.
 // The in-process queue is real (jobs execute asynchronously); it is not a mock.
@@ -210,6 +210,51 @@ export async function runJob(jobId: string): Promise<void> {
   } finally {
     release();
   }
+}
+
+/**
+ * Re-queue jobs stuck in `processing` past JOB_STALE_MS. A worker that crashes
+ * (or a serverless instance that is recycled mid-capture) never writes a
+ * terminal state, so without a reaper the job would stay `processing` forever:
+ * invisible to `listQueuedJobs` and never retried. Attempts are preserved —
+ * the stale run already consumed one — and a re-queued job that exhausts its
+ * remaining attempts dead-letters as usual. Returns the number of jobs
+ * reclaimed so callers (worker maintenance, the maintenance route) can log it.
+ */
+export async function reapStaleJobs(): Promise<{ reclaimed: number }> {
+  const staleMs = Number(process.env.JOB_STALE_MS || 15 * 60 * 1000);
+  if (staleMs <= 0) return { reclaimed: 0 };
+  const store = getStore();
+  const cutoff = new Date(Date.now() - staleMs).toISOString();
+  const stale = await store.listStaleProcessingJobs(cutoff, 100);
+  let reclaimed = 0;
+  for (const job of stale) {
+    const stuckForMs = Date.now() - new Date(job.updatedAt).getTime();
+    if (job.attempts >= job.maxAttempts) {
+      await store.updateJob({
+        ...job,
+        status: 'dead',
+        error: `reclaimed after being stale in processing for ${Math.round(stuckForMs / 1000)}s; attempt budget exhausted`,
+        updatedAt: nowIso(),
+      });
+      logger.error('queue', 'stale job dead-lettered', { jobId: job.id, type: job.type, attempts: job.attempts });
+      continue;
+    }
+    await store.updateJob({
+      ...job,
+      status: 'queued',
+      error: `reclaimed after being stale in processing for ${Math.round(stuckForMs / 1000)}s`,
+      updatedAt: nowIso(),
+    });
+    reclaimed++;
+    logger.warn('queue', 'stale processing job re-queued', {
+      jobId: job.id,
+      type: job.type,
+      attempts: job.attempts,
+      stuckForMs,
+    });
+  }
+  return { reclaimed };
 }
 
 export function queueStats() {

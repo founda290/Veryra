@@ -74,8 +74,12 @@ npm run smoke          # serves its own fixture site and exercises the whole pip
 ### Production-shaped local stack
 
 ```bash
-docker compose up --build      # postgres + redis + web + worker
+# Postgres + Redis + the app (Docker is optional and only for running
+# infrastructure locally — the app itself is plain Node):
+docker run -d --name veyra-pg -e POSTGRES_PASSWORD=veyra -p 5432:5432 postgres:17
 npm run db:migrate             # applies supabase/migrations
+npm run dev                    # web tier
+npm run worker                 # separate terminal — the browser worker
 ```
 
 ---
@@ -152,7 +156,7 @@ supabase/migrations/   0001_init.sql (20 tables, RLS, indexes, triggers)
                        0002_cascade_integrity.sql (missing FKs → real cascade)
 scripts/               migrate.ts · seed.ts · smoke.ts
 workers/               browser-worker.ts
-tests/                 18 files, 242 tests
+tests/                 19 files, 252 tests
 *.md                   the 14 engineering documents listed below
 ```
 
@@ -182,7 +186,7 @@ npm run build        # production build
 npm start            # serve the build
 npm run lint         # eslint
 npm run typecheck    # tsc --noEmit
-npm test             # vitest run (227 pass · 15 skip offline)
+npm test             # vitest run (236 pass · 16 skip offline)
 npm run test:coverage
 npm run format       # prettier --write
 npm run worker       # standalone queue/browser worker
@@ -209,7 +213,7 @@ npm run ui-audit     # real-browser UI audit: layout shift, nav, theme, auth for
 | [AI-ORCHESTRATION.md](AI-ORCHESTRATION.md) | Providers, routing, quotas, structured operations, circuit breaker, honest failure modes                            |
 | [API.md](API.md)                           | Every route, its contract, error semantics and rate limits                                                          |
 | [SCALING.md](SCALING.md)                   | Queues, backpressure, autoscaling, caching, reliability, cost ceilings                                              |
-| [DEPLOYMENT.md](DEPLOYMENT.md)             | Environments, secrets, Vercel, Docker, CI/CD, verification and rollback                                             |
+| [DEPLOYMENT.md](DEPLOYMENT.md)             | Environments, secrets, Vercel, the browser worker (Actions or VM), CI/CD, verification and rollback                 |
 | [TESTING.md](TESTING.md)                   | Unit, integration, browser, visual, security and E2E strategy                                                       |
 | [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md)       | Tokens, typography, components, responsive and accessibility rules                                                  |
 | [CONTRIBUTING.md](CONTRIBUTING.md)         | Conventions, review, phase discipline                                                                               |
@@ -236,7 +240,7 @@ Summary — full detail in [SECURITY.md](SECURITY.md):
 ## Testing
 
 ```bash
-npm test         # 18 files · 242 tests · ~4s
+npm test         # 19 files · 252 tests · ~4s
 npm run smoke    # end-to-end API against a running instance
 npm run ui-audit # real-browser UI audit (needs Chromium)
 ```

@@ -1,4 +1,5 @@
 import { purgeTemporaryAssets } from '@/lib/scanner';
+import { reapStaleJobs } from '@/lib/queue';
 import { requireUserOr401, json, serverError, forbidden } from '@/lib/api';
 import { logger } from '@/lib/logger';
 
@@ -15,8 +16,9 @@ function isAdmin(email: string): boolean {
 }
 
 /**
- * Retention maintenance: purge expired temporary screenshots and their objects.
- * Invoked by the worker on a schedule; exposed here for cron/monitoring and for
+ * Retention maintenance: purge expired temporary screenshots and their objects,
+ * and re-queue jobs left stale in `processing` by a crashed worker. Invoked by
+ * the worker on a schedule; exposed here for cron/monitoring and for
  * administrators. Requires VEYRA_ADMIN_EMAILS to include the caller.
  */
 export async function POST(request: Request) {
@@ -31,8 +33,9 @@ export async function POST(request: Request) {
       return forbidden('Maintenance requires VEYRA_MAINTENANCE_TOKEN or an administrator identity listed in VEYRA_ADMIN_EMAILS.');
     }
     const result = await purgeTemporaryAssets();
-    logger.info('maintenance', 'purge complete', { removed: result.removed });
-    return json({ ok: true, removed: result.removed, at: new Date().toISOString() });
+    const reaped = await reapStaleJobs();
+    logger.info('maintenance', 'purge complete', { removed: result.removed, reaped: reaped.reclaimed });
+    return json({ ok: true, removed: result.removed, reapedJobs: reaped.reclaimed, at: new Date().toISOString() });
   } catch (e) {
     return serverError(e, 'maintenance');
   }

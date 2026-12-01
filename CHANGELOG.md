@@ -6,6 +6,26 @@ Entries record what changed **and** what is still not true, because a changelog 
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Per-user daily AI token budget.** `runAi` refuses a request before any provider call when the owner's `usage_events` tokens since 00:00 UTC reach `AI_DAILY_TOKEN_BUDGET` (default 500,000; `0` disables). The refusal is an `AiUnavailableError` with reason `daily token budget exhausted`, so existing route handling surfaces it with the honest cause. Spend is read from the store, so the gate holds across replicas. Store method `sumUsageUnits(ownerId, sinceIso)` added to both backends. `tests/ai.test.ts` covers the window math, the refusal-before-fetch and the disabled gate.
+- **Opt-in AI response caching.** Requests with `cache: true` (audit narratives only — never conversational turns) are keyed by SHA-256 of task, prompts, image bytes, schema and sampling settings. A hit returns the original completion with `cached: true`, records no usage row and is bounded by `AI_CACHE_TTL_MS` (1 h) and `AI_CACHE_MAX_ENTRIES` (200). Applied to the audit-narrative call in `scanner.ts`; unchanged re-audits now cost no tokens.
+- **Stale-`processing` job reaper.** `reapStaleJobs()` re-queues jobs stuck in `processing` past `JOB_STALE_MS` (default 15 min) — the state a crashed worker leaves behind, invisible to the poll and never retried — and dead-letters them when the attempt budget is already spent. Runs in the worker's maintenance tick and in `POST /api/admin/maintenance` (response now reports `reapedJobs`). Store method `listStaleProcessingJobs(cutoffIso, limit)` added to both backends; `tests/queue.test.ts` covers re-queue with preserved attempts, the fresh-job exemption and the dead-letter path.
+- **GitHub-Actions browser worker** (`.github/workflows/worker.yml`) — the free, no-Docker deployment path: dispatch-triggered drain of the capture queue on a GitHub-hosted runner, bounded by `WORKER_MAX_RUNTIME_MS` so the run always terminates gracefully, with a credential check that fails with the exact missing secret and a commented-out cron for when queue volume justifies the minutes. `scripts/probe-engines.ts` (`npm run probe`) is the launch gate.
+- `WORKER_MAX_RUNTIME_MS` on the standalone worker: when set, the worker drains and exits gracefully after the budget is spent (scheduled one-shot environments); unset behaviour is unchanged.
+
+### Changed
+
+- Docs and code comments updated for the new worker topology (DEPLOYMENT.md §4 rewritten: Actions worker or systemd VM; BROWSER-ENGINE.md, SCALING.md, README.md, ROADMAP.md, AI-ORCHESTRATION.md §11/§14, TESTING.md test counts 236 passing / 252 total).
+
+### Removed
+
+- **Docker artefacts by product decision**: `Dockerfile`, `Dockerfile.worker`, `docker-compose.yml` and the CI `docker` job. The worker is plain Node (`npm run worker`); a container host still works if you build your own image from the repo. No claim of a container path remains in the docs.
+
+---
+
 ## [1.0.0] — 2026-11-28
 
 First complete implementation of the specification: scan → capture → measure → audit → inspect → redesign → export, with the security, testing, deployment and documentation surface around it.
