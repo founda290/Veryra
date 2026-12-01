@@ -166,6 +166,7 @@ Defects found by **using the deployed product** rather than by the test suite �
 
 ### Security
 
+- `cross-spawn` 7.0.6 → 7.1.2 (dev-only, via `eslint`): GHSA-ghv9-86vm-4v8m, a critical command-injection advisory covering 7.0.0–7.0.6 when spawning **Windows batch files**. It surfaced as a CI failure in the `quality` job's `npm audit --audit-level=high` step, not from any change in this release; the package is never shipped and both CI and the deployment run on Linux, so exposure was nil — but a patched version exists, so it was taken rather than waived. One lockfile entry changed.
 - CSP `connect-src` now names the configured Supabase origin so browser-side auth can work, and stays `'self'` when it is absent or malformed; `buildCsp()` is exported and unit-tested so the rule cannot regress silently. The policy is baked at **build** time (Next serialises `headers()` into `.next/routes-manifest.json`), so `NEXT_PUBLIC_SUPABASE_URL` must exist in the build environment — DEPLOYMENT.md §6 and SECURITY.md §9.
 - CSP with `script-src 'self'`, no third-party origins, HSTS, `nosniff`, referrer and permissions policies, COOP/CORP same-origin.
 - Framing locked to `frame-ancestors 'self'` + `X-Frame-Options: SAMEORIGIN` in production; relaxed in development only, because the app is routinely viewed through a local proxy or editor preview iframe (documented in SECURITY.md §9).
