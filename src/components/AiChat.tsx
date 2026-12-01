@@ -81,7 +81,13 @@ export function AiChat({
 
   async function send(text: string, direct?: 'undo' | 'redo') {
     const instruction = direct === 'undo' ? 'Undo the last change.' : direct === 'redo' ? 'Redo the change I undid.' : text.trim();
-    if (!instruction) return;
+    if (!instruction) {
+      // Say why instead of returning silently: the Send button is no longer
+      // disabled while the box is empty, so this path is now reachable.
+      setError('Type an instruction for the assistant first.');
+      inputRef.current?.focus();
+      return;
+    }
     if (!pageId) {
       setError('Select a page in the left panel first — the assistant needs a captured page to work on.');
       return;
@@ -141,10 +147,24 @@ export function AiChat({
           <h2 className="label">Design assistant</h2>
         </div>
         <div className="flex items-center gap-1">
-          <Button variant="ghost" size="sm" onClick={() => send('', 'undo')} disabled={busy || !variationId} aria-label="Undo last change">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => send('', 'undo')}
+            disabled={busy || !variationId}
+            title={!variationId ? 'Create or select a variation before undoing' : 'Undo the last change'}
+            aria-label="Undo last change"
+          >
             <IconUndo size={14} />
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => send('', 'redo')} disabled={busy || !variationId} aria-label="Redo change">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => send('', 'redo')}
+            disabled={busy || !variationId}
+            title={!variationId ? 'Create or select a variation before redoing' : 'Redo the change you undid'}
+            aria-label="Redo change"
+          >
             <IconRedo size={14} />
           </Button>
         </div>
@@ -289,7 +309,7 @@ export function AiChat({
           style={{ minHeight: 44 }}
           disabled={busy}
         />
-        <Button type="submit" variant="primary" disabled={busy || !input.trim()} loading={busy}>
+        <Button type="submit" variant="primary" disabled={busy} loading={busy}>
           Send
         </Button>
       </form>

@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      ui_audit_url:
+        description: 'Optional base URL to run the real-browser UI audit against (e.g. the production deployment). Leave empty to audit only the build in this job.'
+        required: false
+        default: ''
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -259,6 +264,57 @@ jobs:
         env:
           VEYRA_ALLOW_LOCALHOST: '1'
           SMOKE_TIMEOUT_MS: '300000'
+
+      # Real Chromium drives the actual interface: layout stability (CLS, no
+      # horizontal overflow, the sticky header not moving when the theme changes
+      # or the menu opens), the hamburger and theme toggle working, and the
+      # sign-in form being active and self-explanatory. Supabase-dependent checks
+      # report SKIP with a reason here, because this job builds without Supabase
+      # env and runs in local-auth mode.
+      - name: UI audit (real browser)
+        run: |
+          set +e
+          npm run ui-audit -- --base http://127.0.0.1:3000 2>&1 | tee .data/ui-audit.log
+          code=${PIPESTATUS[0]}
+          # Publish the whole report as an annotation, not just the failures: the
+          # log artifact lives in Azure blob storage, which is unreachable from
+          # some debugging environments, whereas the annotations API always is.
+          level=notice
+          if [ "$code" -ne 0 ]; then level=error; fi
+          msg=$(tail -n 150 .data/ui-audit.log | sed -e 's/%/%25/g' -e 's/\r$//' | awk '{printf "%s%%0A", $0}')
+          echo "::${level} title=ui-audit::${msg}"
+          exit "$code"
+
+      # Runs only when a base URL was supplied to workflow_dispatch. This is how
+      # the deployed site gets audited — including a real sign-in against the live
+      # Supabase project, which proves the CSP actually allows the auth origin.
+      - name: UI audit against a live deployment
+        if: ${{ inputs.ui_audit_url != '' }}
+        run: |
+          set +e
+          npm run ui-audit -- --base "${{ inputs.ui_audit_url }}" 2>&1 | tee .data/ui-audit-live.log
+          code=${PIPESTATUS[0]}
+          level=notice
+          if [ "$code" -ne 0 ]; then level=error; fi
+          msg=$(tail -n 150 .data/ui-audit-live.log | sed -e 's/%/%25/g' -e 's/\r$//' | awk '{printf "%s%%0A", $0}')
+          echo "::${level} title=ui-audit-live::${msg}"
+          exit "$code"
+        env:
+          # Optional: with these set the audit performs a real sign-in and asserts
+          # it lands on the dashboard. Without them that check reports SKIP.
+          UI_AUDIT_EMAIL: ${{ secrets.UI_AUDIT_EMAIL }}
+          UI_AUDIT_PASSWORD: ${{ secrets.UI_AUDIT_PASSWORD }}
+
+      - name: Upload UI audit logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-audit-logs
+          path: |
+            .data/ui-audit.log
+            .data/ui-audit-live.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload server log on failure
         if: failure()

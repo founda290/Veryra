@@ -15,24 +15,77 @@ export function AuthForm({ mode: initialMode, supabaseEnabled }: { mode: 'signin
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
 
   const next = params.get('next') || '/dashboard';
+  const minPassword = mode === 'signup' && supabaseEnabled ? 8 : 1;
+
+  function switchMode(m: 'signin' | 'signup') {
+    setMode(m);
+    setError(null);
+    setNotice(null);
+    setFieldErrors({});
+  }
+
+  function focusField(id: string) {
+    // The inputs carry stable ids; focusing by id avoids threading refs through
+    // the shared Input primitive.
+    const el = document.getElementById(id);
+    if (el instanceof HTMLInputElement) el.focus();
+  }
+
+  /**
+   * Validate on submit instead of disabling the button. A disabled submit gives
+   * no reason and no focus target, and with `noValidate` on the form the browser
+   * cannot supply one either — the control just looks broken. The button stays
+   * active except while a request is genuinely in flight.
+   */
+  function validate(): boolean {
+    const problems: { email?: string; password?: string } = {};
+    const address = email.trim();
+    if (!address) problems.email = 'Enter your email address.';
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) problems.email = 'That does not look like a valid email address.';
+    if (!password) problems.password = 'Enter your password.';
+    else if (password.length < minPassword) problems.password = `Use at least ${minPassword} characters.`;
+    setFieldErrors(problems);
+    if (problems.email) {
+      focusField('email');
+      return false;
+    }
+    if (problems.password) {
+      focusField('password');
+      return false;
+    }
+    return true;
+  }
+
+  /** Name the real cause rather than surfacing a bare "Failed to fetch". */
+  function describe(err: unknown): string {
+    const message = err instanceof Error ? err.message : String(err);
+    if (/failed to fetch|networkerror|load failed|network request failed/i.test(message)) {
+      return 'Could not reach the authentication service. Either this deployment has no network route to Supabase, or its Content-Security-Policy connect-src does not allow the Supabase origin (see next.config.mjs).';
+    }
+    if (/not configured/i.test(message)) return message;
+    return message || 'Authentication failed.';
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setNotice(null);
+    if (!validate()) return;
     setBusy(true);
     try {
       if (supabaseEnabled) {
         const { supabaseBrowser } = await import('@/lib/supabase/client');
         const supabase = supabaseBrowser();
         if (!supabase) throw new Error('Supabase is not configured in this deployment.');
+        const address = email.trim();
         if (mode === 'signup') {
           const { data, error: err } = await supabase.auth.signUp({
-            email,
+            email: address,
             password,
-            options: { data: { full_name: fullName || undefined }, emailRedirectTo: `${window.location.origin}/auth/callback` },
+            options: { data: { full_name: fullName.trim() || undefined }, emailRedirectTo: `${window.location.origin}/auth/callback` },
           });
           if (err) throw new Error(err.message);
           if (!data.session) {
@@ -41,7 +94,7 @@ export function AuthForm({ mode: initialMode, supabaseEnabled }: { mode: 'signin
             return;
           }
         } else {
-          const { error: err } = await supabase.auth.signInWithPassword({ email, password });
+          const { error: err } = await supabase.auth.signInWithPassword({ email: address, password });
           if (err) throw new Error(err.message);
         }
         router.push(next);
@@ -52,14 +105,14 @@ export function AuthForm({ mode: initialMode, supabaseEnabled }: { mode: 'signin
       const res = await fetch('/api/auth/local', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email, password, mode }),
+        body: JSON.stringify({ email: email.trim(), password, mode }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok) throw new Error(json?.error || `Sign-in failed (HTTP ${res.status})`);
       router.push(next);
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed.');
+      setError(describe(err));
     } finally {
       setBusy(false);
     }
@@ -76,17 +129,26 @@ export function AuthForm({ mode: initialMode, supabaseEnabled }: { mode: 'signin
         </InfoNote>
       ) : null}
 
+      {/* A tablist is only valid with a panel it controls, ids on both, one
+          tabbable tab, and arrow-key movement — none of which this had, so the
+          "Create account" switch was invisible to assistive tech. */}
       <div role="tablist" aria-label="Authentication mode" className="flex gap-1 rounded-md p-1" style={{ background: 'var(--color-surface)' }}>
         {(['signin', 'signup'] as const).map((m) => (
           <button
             key={m}
+            id={`auth-tab-${m}`}
             type="button"
             role="tab"
             aria-selected={mode === m}
-            onClick={() => {
-              setMode(m);
-              setError(null);
-              setNotice(null);
+            aria-controls="auth-panel"
+            tabIndex={mode === m ? 0 : -1}
+            onClick={() => switchMode(m)}
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+              e.preventDefault();
+              const target = mode === 'signin' ? 'signup' : 'signin';
+              switchMode(target);
+              document.getElementById(`auth-tab-${target}`)?.focus();
             }}
             className="flex-1 rounded px-3 py-1.5 text-sm transition-colors"
             style={{ background: mode === m ? 'var(--color-bg-2)' : 'transparent', color: mode === m ? 'var(--color-text)' : 'var(--color-text-muted)' }}
@@ -96,23 +158,28 @@ export function AuthForm({ mode: initialMode, supabaseEnabled }: { mode: 'signin
         ))}
       </div>
 
-      <form onSubmit={submit} className="flex flex-col gap-3.5" noValidate>
+      <form id="auth-panel" role="tabpanel" aria-labelledby={`auth-tab-${mode}`} onSubmit={submit} className="flex flex-col gap-3.5" noValidate>
         {mode === 'signup' && supabaseEnabled ? (
           <Field label="Full name" htmlFor="fullName">
             <Input id="fullName" autoComplete="name" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Ada Lovelace" />
           </Field>
         ) : null}
 
-        <Field label="Email" htmlFor="email" required error={null}>
+        <Field label="Email" htmlFor="email" required error={fieldErrors.email}>
           <Input
             id="email"
             type="email"
+            inputMode="email"
             autoComplete="email"
             required
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              if (fieldErrors.email) setFieldErrors((f) => ({ ...f, email: undefined }));
+            }}
             placeholder="you@company.com"
-            invalid={!email && busy}
+            invalid={Boolean(fieldErrors.email)}
+            aria-describedby={fieldErrors.email ? 'email-error' : undefined}
           />
         </Field>
 
@@ -121,7 +188,7 @@ export function AuthForm({ mode: initialMode, supabaseEnabled }: { mode: 'signin
           htmlFor="password"
           required
           hint={mode === 'signup' && supabaseEnabled ? 'At least 8 characters.' : supabaseEnabled ? undefined : 'LOCAL_USER_PASSWORD from the environment.'}
-          error={null}
+          error={fieldErrors.password}
         >
           <Input
             id="password"
@@ -130,15 +197,22 @@ export function AuthForm({ mode: initialMode, supabaseEnabled }: { mode: 'signin
             required
             minLength={mode === 'signup' ? 8 : undefined}
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              if (fieldErrors.password) setFieldErrors((f) => ({ ...f, password: undefined }));
+            }}
             placeholder="••••••••"
+            invalid={Boolean(fieldErrors.password)}
+            aria-describedby={fieldErrors.password ? 'password-error' : undefined}
           />
         </Field>
 
         {error ? <ErrorNote>{error}</ErrorNote> : null}
         {notice ? <InfoNote tone="ok">{notice}</InfoNote> : null}
 
-        <Button type="submit" variant="primary" size="lg" loading={busy} disabled={busy || !email || !password} className="w-full">
+        {/* Never disabled for empty fields — see validate(). Only an in-flight
+            request makes it inert, and that state shows a spinner. */}
+        <Button type="submit" variant="primary" size="lg" loading={busy} disabled={busy} className="w-full">
           <IconLock size={15} />
           {mode === 'signup' ? 'Create account' : 'Sign in'}
         </Button>

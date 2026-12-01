@@ -1,27 +1,17 @@
 /** @type {import('next').NextConfig} */
 const isProd = process.env.NODE_ENV === 'production';
 
-// Framing is locked down in production. In development the app is routinely
-// viewed through a local proxy or an editor preview iframe on another origin,
-// so a strict frame-ancestors would blank the page. The relaxation is
-// dev-only and documented in SECURITY.md §9.
-const frameAncestors = isProd ? "frame-ancestors 'self'" : 'frame-ancestors *';
+// The policy itself lives in src/lib/csp.js, next to the code that adds its
+// per-request nonce (src/proxy.ts). Defining it in both places would let them
+// drift, and a drifted CSP fails in exactly the way this one already did: the
+// page looks fine and nothing works. Re-exported for anything that reached it
+// through the config before.
+import { buildCsp } from './src/lib/csp.mjs';
 
-const csp = [
-  "default-src 'self'",
-  "base-uri 'self'",
-  "object-src 'none'",
-  frameAncestors,
-  "form-action 'self'",
-  // Images are served from our own API and object storage; remote captures are
-  // rendered server-side, so no third-party image origins are needed.
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  "style-src 'self' 'unsafe-inline'",
-  "script-src 'self'",
-  "connect-src 'self'",
-  'upgrade-insecure-requests',
-].join('; ');
+export { buildCsp };
+
+/** No nonce: this policy is only ever applied to responses that carry no document. */
+const csp = buildCsp();
 
 const nextConfig = {
   reactStrictMode: true,
@@ -55,7 +45,12 @@ const nextConfig = {
       {
         source: '/(.*)',
         headers: [
-          { key: 'Content-Security-Policy', value: csp },
+          // Content-Security-Policy is deliberately NOT set here for documents.
+          // src/proxy.ts sets it with a per-request nonce, and a browser enforces
+          // *every* CSP header it receives — so a second, nonce-free policy from
+          // here would re-block Next's inline flight-data scripts and leave the
+          // interface inert again. The API is excluded from the proxy matcher, so
+          // it takes its policy from the block below instead.
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           ...(isProd ? [{ key: 'X-Frame-Options', value: 'SAMEORIGIN' }] : []),
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
@@ -74,6 +69,12 @@ const nextConfig = {
           { key: 'Cache-Control', value: 'private, no-store, max-age=0, must-revalidate' },
           { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
         ],
+      },
+      {
+        // API responses are never documents, so they need no nonce; they still
+        // get the full policy because the proxy matcher excludes `api`.
+        source: '/api/:path*',
+        headers: [{ key: 'Content-Security-Policy', value: csp }],
       },
       {
         source: '/api/exports/:path*',

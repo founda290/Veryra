@@ -137,6 +137,14 @@ export function ProjectOverviewClient(props: Props) {
   );
 
   async function saveDetails() {
+    // Guard added together with enabling the Save button: an empty name used to
+    // be unreachable (the control was disabled), and would otherwise be sent to
+    // the API as a blank string.
+    if (!name.trim()) {
+      push('A project name is required.', 'error');
+      document.getElementById('edit-name')?.focus();
+      return;
+    }
     setBusy(true);
     try {
       const res = await fetch(`/api/projects/${props.project.id}`, {
@@ -567,7 +575,7 @@ export function ProjectOverviewClient(props: Props) {
             <Button variant="ghost" onClick={() => setEditing(false)} disabled={busy}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={() => void saveDetails()} loading={busy} disabled={busy || !name.trim()}>
+            <Button variant="primary" onClick={() => void saveDetails()} loading={busy} disabled={busy}>
               Save
             </Button>
           </>

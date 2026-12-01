@@ -1,6 +1,6 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { IconMoon, IconSun } from './icons';
 
 const KEY = 'veyra-theme';
@@ -37,7 +37,20 @@ function subscribe(onChange: () => void): () => void {
   };
 }
 
+function isTheme(value: unknown): value is Theme {
+  return value === 'light' || value === 'dark';
+}
+
+/**
+ * The painted theme — `<html data-theme>` — is the source of truth, not the
+ * stored preference. Reading storage here was a real bug: when the two disagreed
+ * (a blocked or stale pre-paint bootstrap) the button announced "switch to dark"
+ * while the page was already dark, so the first click appeared to do nothing.
+ * Falling back to storage keeps a fresh document correct before the bootstrap runs.
+ */
 function getSnapshot(): Theme {
+  const painted = document.documentElement.dataset.theme;
+  if (isTheme(painted)) return painted;
   return readStored() ?? (prefersLight() ? 'light' : 'dark');
 }
 
@@ -59,6 +72,15 @@ function apply(theme: Theme) {
 export function ThemeToggle() {
   const theme = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const next: Theme = theme === 'dark' ? 'light' : 'dark';
+
+  // Recover a stored preference if the pre-paint bootstrap did not run (blocked
+  // script, a document restored from cache, or a browser that disabled it). The
+  // DOM is the source of truth, so this can only ever move the page towards the
+  // user's own choice — never into an inconsistent state.
+  useEffect(() => {
+    const stored = readStored();
+    if (stored && document.documentElement.dataset.theme !== stored) apply(stored);
+  }, []);
 
   return (
     <button

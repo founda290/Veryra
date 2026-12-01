@@ -88,8 +88,21 @@
 }
 
 html {
+  /* The canvas takes the theme colour too, so the moment the pre-paint
+     bootstrap flips data-theme there is no white or wrong-theme edge left
+     showing during overscroll. */
+  background: var(--color-bg);
   color-scheme: dark;
   -webkit-text-size-adjust: 100%;
+  /* Reserve the scrollbar's width permanently. Without this, the scrollbar
+     appearing or disappearing (a route change, the mobile menu opening, content
+     growing past one viewport) shifts the whole page — and the sticky header
+     with it — sideways by ~10px. That horizontal jump read as the navbar,
+     the theme button and the hamburger "swaying". */
+  scrollbar-gutter: stable;
+  /* The header is sticky, so anchor targets and autofocused fields would
+     otherwise land underneath it. */
+  scroll-padding-top: var(--header-h);
 }
 html[data-theme='light'] {
   color-scheme: light;

@@ -252,19 +252,60 @@ Two further facts about the live database, both by design and both worth stating
 
 ## 9. Output handling and content security
 
-### Content Security Policy (`next.config.mjs`)
+### Content Security Policy (`src/lib/csp.mjs`)
 
 ```
-default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
-img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self';
+default-src 'self'; script-src 'self' 'nonce-<per-request>'; style-src 'self' 'unsafe-inline';
+img-src 'self' data: blob:; font-src 'self' data:;
+connect-src 'self' https://<project-ref>.supabase.co (only when Supabase is configured);
 frame-ancestors 'self' (production) ; base-uri 'self'; form-action 'self'; object-src 'none'
 ```
+
+The policy is built by **one** function, `buildCsp()` in `src/lib/csp.mjs`, and applied from two places that must never disagree:
+
+| Applied by                      | To                   | Nonce       | Why                                                                                              |
+| ------------------------------- | -------------------- | ----------- | ------------------------------------------------------------------------------------------------ |
+| `src/proxy.ts`                  | every document route | per request | Next must stamp the nonce onto the inline scripts it emits for that request                      |
+| `next.config.mjs` → `headers()` | `/api/:path*` only   | none        | API bodies are JSON, never documents; the proxy matcher excludes `api`, so nothing sets it twice |
+
+Setting `Content-Security-Policy` in _both_ places for the same route would be a bug, not belt-and-braces: a browser enforces **every** policy it receives, so a second nonce-free header would block the very scripts the first one admitted.
 
 Plus `Strict-Transport-Security` (production only — HSTS on a plain-HTTP dev server would pin the developer's browser to https for that host), `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera/microphone/geolocation/topics off), `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Resource-Policy: same-origin`.
 
 **Framing.** In production the policy is `frame-ancestors 'self'` together with `X-Frame-Options: SAMEORIGIN`. In development both are relaxed (`frame-ancestors *`, no `X-Frame-Options`) because the app is routinely viewed through a local proxy or an editor preview iframe on another origin; a strict directive there would render a blank page. The relaxation is gated on `NODE_ENV !== 'production'`, and `allowedDevOrigins` (dev-server asset/HMR origins) is likewise dev-only and configurable via `VEYRA_ALLOWED_DEV_ORIGINS`.
 
-Consequences the codebase respects: no CDN scripts, no third-party analytics, no external fonts (Inter/Manrope/JetBrains Mono are self-hosted `@fontsource-variable` packages), and all images come from same-origin API routes. `'unsafe-inline'` for styles is required by the CSS-in-attribute approach used for design tokens; inline **scripts** are not permitted.
+Consequences the codebase respects: no CDN scripts, no third-party analytics, no external fonts (Inter/Manrope/JetBrains Mono are self-hosted `@fontsource-variable` packages), and all images come from same-origin API routes. `'unsafe-inline'` for styles is required by the CSS-in-attribute approach used for design tokens; inline **scripts** are never permitted by keyword — only by per-request nonce.
+
+### The nonce, and the bug it fixed
+
+**Next.js App Router inlines its flight data as `<script>` tags in every HTML document.** Under the `script-src 'self'` this project shipped with for its first five releases, the browser refused to execute all of them, React never bootstrapped, and the entire interface was inert: the page painted perfectly, returned HTTP 200, produced no error from our own code, and **not one control worked**. That is the whole of the reported "buttons not working, not even active" — the theme toggle, the hamburger, the sign-in form and every workspace action were dead for the same single reason.
+
+Nothing at the HTTP level could see it. It took a real browser (`scripts/ui-audit.ts`) reporting `Executing inline script violates ... script-src 'self'` alongside `the landing page becomes interactive — FAIL`.
+
+`'unsafe-inline'` would have restored the buttons by deleting the control, and this product renders third-party website content, so it was never an option. The policy carries a **nonce** instead:
+
+1. `src/proxy.ts` generates 16 random bytes per request and publishes the policy on the **request** headers — which is where Next's `getScriptNonceFromHeaders` reads it from and stamps onto the scripts it emits;
+2. the same value goes out on the **response** header the browser enforces;
+3. `script-src 'self' 'nonce-…'` admits our own external bundles and `/theme-init.js` by origin, and Next's inline flight scripts by secret.
+
+`'strict-dynamic'` is deliberately **absent**: it would make the browser ignore `'self'`, and then `/theme-init.js` and every `/_next/static/chunks/*` bundle would each need a nonce they have no way to receive.
+
+**A nonce only works on a document rendered for that request.** A prerendered route ships HTML baked at build time, so its inline scripts carry no nonce at all and the page goes inert again — silently, with a green build. `src/app/layout.tsx` therefore sets `export const dynamic = 'force-dynamic'`, which inherits across every document route. Verified both ways against a local `next start`: `/login` (already dynamic) returned 3 inline scripts all carrying the nonce in the response header; `/` (prerendered) returned the same 3 scripts with **no** nonce. After the change all 21 routes render per request and all three sampled documents match header to body exactly.
+
+The cost is real and recorded in `DEPLOYMENT.md`: there is no CDN-cached HTML any more, every document request renders. `tests/csp.test.ts` asserts the segment config is still there, because losing it produces no build error, no test failure and no API symptom — only a dead interface.
+
+**Where each part of the policy is decided.** The document policy is built at **request** time in the proxy, so `connect-src` follows the runtime environment. The API policy is baked at **build** time by `next.config.mjs`. And `NEXT_PUBLIC_SUPABASE_URL` is inlined into the **client bundle** at build time regardless — so it must be present in the build environment for the browser to know which host to call, and in the runtime environment for the header to allow it. On Vercel the Supabase integration injects it into both.
+
+**Why `connect-src` names the Supabase origin.** Sign-in and sign-up are performed by `@supabase/ssr`'s **browser** client, which calls `${NEXT_PUBLIC_SUPABASE_URL}/auth/v1/*` directly from the page. Under a bare `connect-src 'self'` the browser refused every one of those requests, so authentication failed with an opaque network error and the login form looked broken rather than misconfigured. `buildCsp()` therefore appends exactly one origin, derived from `NEXT_PUBLIC_SUPABASE_URL`:
+
+- never a wildcard, never `*.supabase.co` — one configured project host or nothing;
+- only the **origin**: a configured URL with a path contributes no path to the policy;
+- **closed by default**: an unset, empty or malformed value leaves `connect-src 'self'`, so an unconfigured deployment is not silently widened;
+- no other directive is widened for it — artefacts still come from same-origin API routes, so the Supabase host never appears in `img-src`.
+
+`tests/csp.test.ts` (11 tests) pins all four rules, and `scripts/ui-audit.ts` asserts the **served** header: whenever `/api/auth/session` reports Supabase auth configured, `connect-src` must allow a `https://<ref>.supabase.co` origin — that is the check which catches a live deployment whose browser cannot reach auth.
+
+**The policy is baked at build time.** Next.js evaluates `headers()` during `next build` and serialises the result into `.next/routes-manifest.json`; `next start` serves that value. `NEXT_PUBLIC_SUPABASE_URL` must therefore be present in the **build** environment (on Vercel it is, and being a `NEXT_PUBLIC_` variable it is inlined into the client bundle anyway). Adding it only at runtime leaves `connect-src 'self'` in place and authentication broken until the next build — verified locally by rebuilding with and without the variable and reading both manifests.
 
 ### Rendered content
 

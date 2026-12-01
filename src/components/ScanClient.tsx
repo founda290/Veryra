@@ -322,6 +322,7 @@ export function ScanClient({
               if (scan) void poll(scan.id);
             }}
             disabled={!scan}
+            title={!scan ? 'Start a scan first — there is nothing to refresh yet' : 'Refresh scan progress'}
           >
             <IconRefresh size={14} /> Refresh
           </Button>
@@ -388,6 +389,7 @@ export function ScanClient({
                 value={maxDepth}
                 onChange={(e) => setMaxDepth(Number(e.target.value))}
                 disabled={mode === 'single'}
+                title={mode === 'single' ? 'Single-page mode captures one URL, so crawl depth does not apply' : undefined}
               />
             </Field>
           </div>
@@ -495,7 +497,7 @@ export function ScanClient({
               <IconLayers size={12} /> ≈ {estimatedTasks} capture task(s)
               <span className="text-muted">(cap {limits.maxCapturesPerScan})</span>
             </div>
-            <Button type="submit" variant="primary" size="lg" loading={busy} disabled={busy || !url.trim()}>
+            <Button type="submit" variant="primary" size="lg" loading={busy} disabled={busy}>
               <IconScan size={16} /> Start scan
             </Button>
           </div>

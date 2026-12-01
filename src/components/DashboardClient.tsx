@@ -155,7 +155,7 @@ export function DashboardClient({
             <Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={create} loading={busy} disabled={busy || !name.trim() || !url.trim()}>
+            <Button variant="primary" onClick={create} loading={busy} disabled={busy}>
               <IconScan size={15} /> Create & scan
             </Button>
           </>
