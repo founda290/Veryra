@@ -672,11 +672,21 @@ async function main() {
         `neither html ("${state.html}") nor body ("${state.body}") is overflow:hidden — the page drifts behind the menu`,
       );
       const y0 = await evalAs<number>(mobile, `(() => window.scrollY)()`);
-      await mobile.evaluate(`(() => window.scrollBy(0, 400))()`);
+      // Drive real user input, not window.scrollBy(). Per CSS Overflow, `hidden`
+      // still permits *programmatic* scrolling — only `clip` forbids it — and the
+      // first version of this check asserted the stronger guarantee by calling
+      // scrollBy itself, which no user can do. `clip` on the root is not available
+      // here either: it stops the box being a scroll container, so the sticky
+      // header would stop sticking, and the header sits at z-40 above the z-30
+      // overlay — on screen the whole time the menu is open. What must not move is
+      // the document under a wheel, a touch drag or a scroll key.
+      await mobile.mouse.move(195, 500);
+      await mobile.mouse.wheel({ deltaY: 400 });
+      await mobile.keyboard.press('PageDown');
       await new Promise((r) => setTimeout(r, 150));
       const y1 = await evalAs<number>(mobile, `(() => window.scrollY)()`);
-      assert(y1 === y0, `the document scrolled from ${y0} to ${y1} behind the open menu`);
-      return `locked (scrollY stays ${y1})`;
+      assert(y1 === y0, `a wheel and a PageDown moved the document from ${y0} to ${y1} behind the open menu`);
+      return `locked (wheel + PageDown left scrollY at ${y1})`;
     });
 
     await step('Escape closes the menu and restores focus', async () => {

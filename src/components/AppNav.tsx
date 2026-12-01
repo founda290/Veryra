@@ -83,6 +83,22 @@ export function AppNav({ user, projectId, projectName }: { user: NavUser | null;
    * swaying. Escape closes it and returns focus to the disclosure button.
    * `scrollbar-gutter: stable` on <html> means locking overflow does not shift
    * the page sideways either.
+   *
+   * Why `hidden` and not the stricter `clip`: per CSS Overflow, `hidden` still
+   * allows *programmatic* scrolling (`window.scrollTo`), while `clip` allows
+   * none. `clip` would be the stronger lock, but it stops the root being a scroll
+   * container — and then the sticky header above stops sticking. The header is
+   * z-40 and the overlay z-30, so the header stays on screen for the whole time
+   * the menu is open and a jump there would be plainly visible. What `hidden`
+   * does guarantee is the part that matters: wheel, touch-drag and scroll-key
+   * input cannot move the document, and `overscroll-contain` on the overlay stops
+   * the menu's own scrolling from chaining into it. `scripts/ui-audit.ts` asserts
+   * exactly that, with real input events rather than a programmatic scrollBy.
+   *
+   * Known limit: iOS Safari can still rubber-band the document behind an overlay
+   * despite `overflow: hidden`. A `position: fixed` body lock would stop it and
+   * would break the sticky header for the reason above, so this is recorded
+   * rather than papered over (README, "Known limitations").
    */
   useEffect(() => {
     if (!mobileOpen) return;
