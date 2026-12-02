@@ -57,6 +57,48 @@ async function main() {
     pid: process.pid,
   });
 
+  if (supabaseConfigured()) {
+    // Row level security hides rows silently: a non-service-role key yields
+    // empty query results with no error, so the worker would poll an invisible
+    // queue forever. Compare the real row count against what the store can see
+    // and fail loudly on a mismatch.
+    try {
+      const { createClient } = await import('@supabase/supabase-js');
+      const probe = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { count, error } = await probe.from('jobs').select('id', { count: 'exact', head: true }).eq('status', 'queued');
+      if (error) {
+        log('error', 'queue visibility probe failed — the worker cannot read the jobs table', {
+          error: error.message,
+          hint: 'Check NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the repository secrets.',
+        });
+      } else {
+        const queuedRows = count ?? 0;
+        const visible = (await store.listQueuedJobs(1)).length;
+        log('info', 'queue visibility probe', { queuedRows, visibleToWorker: visible > 0 });
+        if (queuedRows > 0 && visible === 0) {
+          log('error', 'queued jobs exist in the database but the worker cannot read any of them', {
+            queuedRows,
+            hint: 'SUPABASE_SERVICE_ROLE_KEY is not the service_role key — row level security hides every row. Copy the service_role secret from the Supabase dashboard (Settings → API) into the repository secret.',
+          });
+        }
+      }
+    } catch (e) {
+      log('warn', 'queue visibility probe could not run', { error: e instanceof Error ? e.message : String(e) });
+    }
+
+    // Recover jobs orphaned in `processing` by a killed run (a cancelled
+    // Actions run, a deploy) immediately, instead of waiting for the periodic
+    // maintenance pass.
+    try {
+      const reaped = await reapStaleJobs();
+      if (reaped.reclaimed) log('warn', 'stale processing jobs re-queued at startup', { reclaimed: reaped.reclaimed });
+    } catch (e) {
+      log('warn', 'startup requeue could not run', { error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
   // Probe browsers up front: an unlaunchable Chromium is an operational fault,
   // not something to discover one failed capture at a time.
   const engines = await probeEngines();

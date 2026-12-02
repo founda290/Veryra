@@ -32,7 +32,7 @@ export interface WorkerDispatchInfo {
 }
 
 const DEFAULT_WORKFLOW = 'worker.yml';
-const DEFAULT_COOLDOWN_MS = 120_000;
+const DEFAULT_COOLDOWN_MS = 300_000;
 const DISPATCH_TIMEOUT_MS = 5_000;
 
 export function workerDispatchInfo(): WorkerDispatchInfo {

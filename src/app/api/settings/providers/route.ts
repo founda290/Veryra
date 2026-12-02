@@ -4,6 +4,8 @@
 // of a save is the masked record, never the key.
 import { BYOK_PRESETS, byokConfigured, listProviderKeys, saveProviderKey, deleteProviderKey } from '@/lib/byok';
 import { badRequest, guardRate, json, noStore, readJson, requireUserOr401, serverError, audit } from '@/lib/api';
+import { getStore } from '@/lib/store';
+import { setVeyraLocalEnabled, veyraLocalEnabled } from '@/lib/veyra-ai';
 import type { ProviderKeyInput } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -14,7 +16,8 @@ export async function GET() {
     const auth = await requireUserOr401();
     if ('error' in auth) return auth.error;
     const keys = await listProviderKeys(auth.user.id);
-    return json({ configured: byokConfigured(), presets: BYOK_PRESETS, keys });
+    const veyraLocal = await veyraLocalEnabled(getStore(), auth.user.id);
+    return json({ configured: byokConfigured(), presets: BYOK_PRESETS, keys, veyraLocal: { available: true, enabled: veyraLocal } });
   } catch (e) {
     return serverError(e, 'GET /api/settings/providers');
   }
@@ -26,11 +29,16 @@ export async function PUT(req: Request) {
     if ('error' in auth) return auth.error;
     const limited = guardRate(auth.user, 'byok-save', 10, 60_000);
     if (limited) return limited;
+    const body = await readJson<ProviderKeyInput & { veyraLocalEnabled?: boolean }>(req);
+    if (!body.ok) return body.error;
+    if (typeof body.body.veyraLocalEnabled === 'boolean') {
+      await setVeyraLocalEnabled(getStore(), auth.user.id, body.body.veyraLocalEnabled);
+      await audit(auth.user, 'veyra_ai.toggle', 'user_preferences', auth.user.id, { enabled: body.body.veyraLocalEnabled });
+      return json({ veyraLocal: { available: true, enabled: body.body.veyraLocalEnabled } });
+    }
     if (!byokConfigured()) {
       return badRequest('Key storage is not available: SESSION_SECRET is not set on this deployment.');
     }
-    const body = await readJson<ProviderKeyInput>(req);
-    if (!body.ok) return body.error;
     const meta = await saveProviderKey(auth.user.id, body.body);
     await audit(auth.user, 'provider_key.save', 'provider_key', meta.id, { provider: meta.provider });
     return json({ key: meta });

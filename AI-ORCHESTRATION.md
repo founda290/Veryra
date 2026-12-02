@@ -345,6 +345,17 @@ Security posture (see SECURITY.md §7):
 
 ---
 
+## 11c. Veyra AI (built-in) — the keyless engine
+
+Every deployment ships a built-in engine that needs **no API key at all**. It is a rules-based question engine, not a language model, and it is honest about that: every reply carries the `Veyra AI (built-in)` prefix.
+
+- **On by default, toggleable per user.** `user_preferences.veyra_local_enabled` (migration `0005_user_preferences.sql`, RLS owner-only) controls it; the Settings page has the switch. No row means enabled.
+- **Guardrails (enforced in `src/lib/veyra-ai.ts`, not prompt-level):** it reads only the signed-in user's own measured data from the store; it never invents a number, score or finding — every figure is copied from stored rows, and it explicitly refuses to produce an overall score; it never emits design operations (design instructions return `null` and fall through to the deterministic parser); it never calls the network.
+- **Question intents:** scan progress, discovered pages, open findings, what it can do (help), and quality — where it answers with the real counts instead of a score.
+- **Assistant routing order:** configured model → built-in engine (question intents only) → deterministic parser (design instructions). `/api/ai/status` reports `veyraLocal.enabled` and the engine mode `veyra-local` so the UI can say which one answered.
+
+---
+
 ## 12. Observability
 
 Log events (`service: 'ai'`):
