@@ -12,6 +12,7 @@ import { formatCap } from '@/lib/plans';
 import { MAX_BODY_BYTES } from '@/lib/api';
 import { SUPPORTED_FORMATS } from '@/lib/image';
 import { storageInfo } from '@/lib/storage';
+import { workerDispatchInfo } from '@/lib/worker-dispatch';
 import { Panel, Chip, Stat, InfoNote } from '@/components/ui';
 import { IconShield, IconLock, IconLayers, IconDevice, IconSpark, IconGauge, IconExport, IconCode } from '@/components/icons';
 
@@ -32,6 +33,7 @@ export default async function SettingsPage() {
   const ai = aiStatus();
   const queue = queueStats();
   const objects = storageInfo();
+  const dispatch = workerDispatchInfo();
   const engines = await probeEngines();
   const projects = await store.listProjects(user.id);
 
@@ -177,7 +179,8 @@ export default async function SettingsPage() {
                   <>
                     {' '}
                     — <span className="mono">{objects.root}</span> (git-ignored). Local disk is per-instance: on a serverless host artefacts are lost when the
-                    instance is recycled, so set <span className="mono">SUPABASE_STORAGE_BUCKET</span> for a durable bucket.
+                    instance is recycled. Supabase Storage is used automatically whenever service credentials are present;{' '}
+                    <span className="mono">VEYRA_OBJECT_STORE=local</span> forces disk.
                   </>
                 )}
               </li>
@@ -261,6 +264,20 @@ export default async function SettingsPage() {
               {DEVICE_PRESETS.length} device presets are emulated viewports with real scale factors and user agents — not physical devices. Firefox and WebKit
               require the Playwright worker image; captures on unavailable engines fail with a recorded error instead of silently substituting Chromium.
             </p>
+            <InfoNote tone={dispatch.configured ? 'info' : 'warn'}>
+              {dispatch.configured ? (
+                <>
+                  Browser jobs auto-dispatch to the GitHub Actions worker (<span className="mono">{dispatch.repo}</span> @{' '}
+                  <span className="mono">{dispatch.ref}</span>) and results appear here when the run drains the queue.
+                </>
+              ) : (
+                <>
+                  Browser jobs queue for an external worker. Set <span className="mono">GITHUB_WORKER_TOKEN</span> (with{' '}
+                  <span className="mono">actions:write</span>) for automatic dispatch, or run <span className="mono">npm run worker</span> anywhere a browser
+                  can start.
+                </>
+              )}
+            </InfoNote>
           </div>
         </Panel>
 

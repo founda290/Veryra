@@ -54,8 +54,18 @@ export function contentTypeFor(key: string): string {
 
 // ---------------------------------------------------------------- backend
 
+/**
+ * The bucket artefacts go to. An explicit `SUPABASE_STORAGE_BUCKET` wins;
+ * otherwise the migration-created default bucket is assumed whenever Supabase
+ * service credentials are present, so a deployment with a configured database
+ * persists artefacts durably without extra setup. `VEYRA_OBJECT_STORE=local`
+ * still forces local disk (see `objectStoreBackend`).
+ */
 export function storageBucket(): string {
-  return (process.env.SUPABASE_STORAGE_BUCKET || '').trim();
+  const explicit = (process.env.SUPABASE_STORAGE_BUCKET || '').trim();
+  if (explicit) return explicit;
+  const hasServiceCredentials = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+  return hasServiceCredentials ? DEFAULT_BUCKET : '';
 }
 
 /** True when a Supabase project *and* a bucket name are configured. */

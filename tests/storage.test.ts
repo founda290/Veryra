@@ -161,16 +161,31 @@ describe('object store — local backend', () => {
     expect(s.objectStoreBackend()).toBe('supabase');
   });
 
-  it('selects the remote backend only when url, key and bucket are all present', async () => {
+  it('selects the remote backend when Supabase service credentials are present, defaulting to the migration bucket', async () => {
     const s = await storage();
     expect(s.remoteObjectStoreConfigured()).toBe(false);
     process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.supabase.co';
     expect(s.remoteObjectStoreConfigured()).toBe(false); // no service key
     process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key';
-    expect(s.remoteObjectStoreConfigured()).toBe(false); // no bucket name
-    process.env.SUPABASE_STORAGE_BUCKET = 'veyra-artefacts';
-    expect(s.remoteObjectStoreConfigured()).toBe(true);
+    expect(s.remoteObjectStoreConfigured()).toBe(true); // bucket defaults to veyra-artefacts
     expect(s.objectStoreBackend()).toBe('supabase');
     expect(s.storageBucket()).toBe('veyra-artefacts');
+  });
+
+  it('an explicit SUPABASE_STORAGE_BUCKET overrides the default', async () => {
+    const s = await storage();
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key';
+    process.env.SUPABASE_STORAGE_BUCKET = 'custom-bucket';
+    expect(s.storageBucket()).toBe('custom-bucket');
+  });
+
+  it('VEYRA_OBJECT_STORE=local forces local disk even with Supabase fully configured', async () => {
+    const s = await storage();
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key';
+    process.env.VEYRA_OBJECT_STORE = 'local';
+    expect(s.objectStoreBackend()).toBe('local');
+    expect(s.objectStoreIsRemote()).toBe(false);
   });
 });

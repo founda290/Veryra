@@ -9,6 +9,7 @@ import { scanLimits } from '@/lib/scanner';
 import { getStore, supabaseConfigured } from '@/lib/store';
 import { hostInfo } from '@/lib/runtime';
 import { storageInfo } from '@/lib/storage';
+import { workerDispatchInfo } from '@/lib/worker-dispatch';
 import { supabaseAuthConfigured, localAuthAllowed } from '@/lib/auth';
 import { json, serverError } from '@/lib/api';
 
@@ -67,6 +68,7 @@ export async function GET(request: Request) {
         supabaseConfigured: supabaseConfigured(),
         auth: supabaseAuthConfigured() ? 'supabase' : localAuthAllowed() ? 'local' : 'none',
         queue: { ...queueStats(), mode: queueStats().redisConfigured ? 'redis' : 'in-process' },
+        workerDispatch: workerDispatchInfo(),
         ai: aiStatus(),
       },
     });

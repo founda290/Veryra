@@ -10,6 +10,7 @@ import { scanLimits } from '@/lib/scanner';
 import { DashboardClient } from '@/components/DashboardClient';
 import { EmptyState, ErrorNote, InfoNote } from '@/components/ui';
 import { hostInfo } from '@/lib/runtime';
+import { workerDispatchInfo } from '@/lib/worker-dispatch';
 import { IconScan, IconFolder, IconSpark, IconImage } from '@/components/icons';
 
 export const metadata: Metadata = { title: 'Dashboard' };
@@ -276,6 +277,12 @@ function SystemBanner({
   }
   if (!queue.redisConfigured) {
     notes.push('Queue: in-process mode with the same job contract. Set REDIS_URL to run the separate BullMQ worker pool.');
+  }
+  if (!host.browserPossibleOnHost) {
+    const dispatch = workerDispatchInfo();
+    if (dispatch.configured) {
+      notes.push(`Capture: browser jobs run on the external worker (auto-dispatch: ${dispatch.repo}@${dispatch.ref}).`);
+    }
   }
   if (!notes.length && !host.warnings.length) return null;
   return (
