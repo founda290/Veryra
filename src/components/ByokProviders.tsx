@@ -13,6 +13,9 @@ import type { ByokPreset, ProviderKeyMeta } from '@/lib/types';
  */
 export function ByokProviders({ presets, storageReady }: { presets: ByokPreset[]; storageReady: boolean }) {
   const [keys, setKeys] = useState<ProviderKeyMeta[]>([]);
+  const [veyraEnabled, setVeyraEnabled] = useState(true);
+  const [veyraLoaded, setVeyraLoaded] = useState(false);
+  const [veyraBusy, setVeyraBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [provider, setProvider] = useState(presets[0]?.id ?? 'custom');
   const [apiKey, setApiKey] = useState('');
@@ -21,6 +24,7 @@ export function ByokProviders({ presets, storageReady }: { presets: ByokPreset[]
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [veyraNote, setVeyraNote] = useState<string | null>(null);
 
   const selected = presets.find((p) => p.id === provider);
   const custom = provider === 'custom';
@@ -28,8 +32,12 @@ export function ByokProviders({ presets, storageReady }: { presets: ByokPreset[]
   const reload = useCallback(async () => {
     const res = await fetch('/api/settings/providers');
     if (res.ok) {
-      const data = (await res.json()) as { keys: ProviderKeyMeta[] };
+      const data = (await res.json()) as { keys: ProviderKeyMeta[]; veyraLocal?: { enabled: boolean } };
       setKeys(data.keys);
+      if (data.veyraLocal) {
+        setVeyraEnabled(data.veyraLocal.enabled);
+        setVeyraLoaded(true);
+      }
     }
     setLoaded(true);
   }, []);
@@ -84,8 +92,56 @@ export function ByokProviders({ presets, storageReady }: { presets: ByokPreset[]
     }
   }
 
+  async function toggleVeyra(next: boolean) {
+    const prev = veyraEnabled;
+    setVeyraEnabled(next);
+    setVeyraBusy(true);
+    setVeyraNote(null);
+    try {
+      const res = await fetch('/api/settings/providers', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ veyraLocalEnabled: next }),
+      });
+      const data = (await res.json()) as { veyraLocal?: { enabled: boolean }; error?: string };
+      if (!res.ok) throw new Error(data.error || 'Changing the setting failed.');
+      setVeyraEnabled(data.veyraLocal?.enabled ?? next);
+      setVeyraNote(next ? 'Veyra AI (built-in) is on — it answers from your real scan data.' : 'Veyra AI (built-in) is off.');
+    } catch (e) {
+      setVeyraEnabled(prev);
+      setVeyraNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVeyraBusy(false);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
+      <div className="rounded-lg border p-3 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 text-sm">
+            <strong>Veyra AI (built-in)</strong>
+            <span className="rounded bg-accent/15 px-1.5 py-0.5 text-xs text-accent">no key needed</span>
+          </div>
+          <p className="mt-1 text-xs text-2">
+            Works without any API key. It reads your real scan data — progress, pages, findings — and answers in plain English. It never invents numbers and
+            never changes your design. Providers below are only used when you add your own key.
+          </p>
+          {veyraNote ? <p className="mt-1 text-xs text-accent">{veyraNote}</p> : null}
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={veyraEnabled}
+          aria-label="Veyra AI (built-in)"
+          disabled={!veyraLoaded || veyraBusy}
+          onClick={() => void toggleVeyra(!veyraEnabled)}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors duration-150 ${veyraEnabled ? 'bg-accent' : 'bg-border'} disabled:opacity-50`}
+        >
+          <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all duration-150 ${veyraEnabled ? 'left-[22px]' : 'left-0.5'}`} />
+        </button>
+      </div>
+
       <InfoNote tone={storageReady ? 'info' : 'warn'}>
         {storageReady ? (
           <>

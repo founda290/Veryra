@@ -7,6 +7,7 @@
 // it never pretends to be a model.
 import { getStore, uid, nowIso } from './store';
 import { runAi, aiStatus, isAiUnavailable, type AiResponse } from './ai';
+import { veyraAssistantReply } from './veyra-ai';
 import { selectSkills, skillsPromptBlock } from './skills';
 import { validateOperation, isValidColor, OPERATION_TYPES } from './operations';
 import { applyOperation, undo, redo, variationCss, createVariation } from './redesign';
@@ -34,7 +35,7 @@ export interface AssistantResult {
   clarification: string | null;
   variationId: string | null;
   preview: { rendered: boolean; screenshotId: string | null; error: string | null };
-  engine: { mode: 'model' | 'local-parser'; provider?: string; model?: string; skills: string[] };
+  engine: { mode: 'model' | 'veyra-local' | 'local-parser'; provider?: string; model?: string; skills: string[] };
   usage?: { inputTokens: number; outputTokens: number; latencyMs: number };
 }
 
@@ -380,7 +381,7 @@ export async function runAssistantTurn(ctx: AssistantContext, instruction: strin
   let reply = '';
   let clarification: string | null = null;
   let modelOps: unknown[] = [];
-  let mode: 'model' | 'local-parser' = 'local-parser';
+  let mode: 'model' | 'veyra-local' | 'local-parser' = 'local-parser';
   let provider: string | undefined;
   let model: string | undefined;
   let usage: AssistantResult['usage'];
@@ -450,8 +451,27 @@ export async function runAssistantTurn(ctx: AssistantContext, instruction: strin
   const rejected: AssistantResult['operationsRejected'] = [];
 
   if (mode === 'local-parser' || !modelOps.length) {
+    if (!reply) {
+      const veyra = await veyraAssistantReply(store, ctx, instruction);
+      if (veyra) {
+        reply = veyra;
+        mode = 'veyra-local';
+      }
+    }
     const local = parseInstructionLocally(instruction, ctx.sectionId ? 'section' : 'body');
-    if (local.reply === 'UNDO' && variation) {
+    if (mode === 'veyra-local') {
+      // The built-in engine answered from real data; it never emits operations,
+      // so undo/redo are the only local-parser branches worth honouring here.
+      if (local.reply === 'UNDO' && variation) {
+        await undo(variation.id);
+        reply = `Undid the last operation on "${variation.name}". The preview is re-rendering.`;
+        mode = 'local-parser';
+      } else if (local.reply === 'REDO' && variation) {
+        await redo(variation.id);
+        reply = `Redid the next operation on "${variation.name}". The preview is re-rendering.`;
+        mode = 'local-parser';
+      }
+    } else if (local.reply === 'UNDO' && variation) {
       await undo(variation.id);
       reply = reply || `Undid the last operation on "${variation.name}". The preview is re-rendering.`;
     } else if (local.reply === 'REDO' && variation) {

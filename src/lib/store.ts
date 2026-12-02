@@ -26,6 +26,7 @@ import type {
   AuditLog,
   JobRecord,
   ProviderKeyRecord,
+  UserPreferences,
 } from './types';
 
 export interface Conversation {
@@ -130,6 +131,9 @@ export interface Store {
   listProviderKeys(ownerId: string): Promise<ProviderKeyRecord[]>;
   saveProviderKey(k: ProviderKeyRecord): Promise<void>;
   deleteProviderKey(id: string, ownerId: string): Promise<boolean>;
+  // per-user engine preferences
+  getUserPreferences(ownerId: string): Promise<UserPreferences | null>;
+  saveUserPreferences(p: UserPreferences): Promise<void>;
 }
 
 // ==========================================================================
@@ -162,6 +166,7 @@ const TABLES = {
   jobs: { table: 'jobs', json: ['payload'] },
   htmlSnapshots: { table: 'html_snapshots', json: [] },
   providerKeys: { table: 'provider_keys', json: ['capabilities'] },
+  userPreferences: { table: 'user_preferences', json: [] },
 } satisfies Record<string, TableSpec>;
 
 type EntityKey = keyof typeof TABLES;
@@ -570,6 +575,12 @@ function postgresStore(): Store {
       if (error) throw new Error(`provider_keys delete failed: ${error.message}`);
       return (data || []).length > 0;
     },
+    async getUserPreferences(ownerId) {
+      return selectOne<UserPreferences>('userPreferences', { ownerId });
+    },
+    async saveUserPreferences(p) {
+      await upsert('userPreferences', p, 'owner_id');
+    },
   };
 }
 
@@ -597,6 +608,7 @@ interface DbShape {
   conversations: Conversation[];
   htmlSnapshots: HtmlSnapshot[];
   providerKeys: ProviderKeyRecord[];
+  userPreferences: UserPreferences[];
 }
 
 /**
@@ -627,6 +639,7 @@ function emptyDb(): DbShape {
     conversations: [],
     htmlSnapshots: [],
     providerKeys: [],
+    userPreferences: [],
   };
 }
 
@@ -1046,6 +1059,17 @@ function fileStore(): Store {
         const before = db.providerKeys.length;
         db.providerKeys = db.providerKeys.filter((k) => !(k.id === id && k.ownerId === ownerId));
         return db.providerKeys.length < before;
+      });
+    },
+    async getUserPreferences(ownerId) {
+      const db = await loadLocal();
+      return db.userPreferences.find((p) => p.ownerId === ownerId) ?? null;
+    },
+    async saveUserPreferences(p) {
+      await mutate((db) => {
+        const i = db.userPreferences.findIndex((x) => x.ownerId === p.ownerId);
+        if (i >= 0) db.userPreferences[i] = p;
+        else db.userPreferences.push(p);
       });
     },
     async sumUsageUnits(ownerId, sinceIso) {

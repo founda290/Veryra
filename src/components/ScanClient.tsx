@@ -66,6 +66,25 @@ interface TaskRow {
 
 const ACTIVE = ['queued', 'discovering', 'capturing', 'analysing'];
 
+/** Rough plain-language finish estimate from the measured capture rate. */
+function estimateFinish(scan: { status: string; startedAt: string | null; progress: { captured: number; failed: number; total: number } }): string | null {
+  if (scan.status === 'completed' || scan.status === 'failed' || scan.status === 'cancelled') return null;
+  const done = scan.progress.captured + scan.progress.failed;
+  const total = scan.progress.total;
+  if (!scan.startedAt || total <= 0 || done < 1) return null;
+  const elapsedMs = Date.now() - new Date(scan.startedAt).getTime();
+  if (elapsedMs < 15_000) return null;
+  const remaining = total - done;
+  if (remaining <= 0) return null;
+  const msLeft = (remaining / done) * elapsedMs;
+  if (!Number.isFinite(msLeft) || msLeft <= 0) return null;
+  const minutes = Math.round(msLeft / 60_000);
+  if (minutes < 1) return 'less than a minute left';
+  if (minutes < 90) return `about ${minutes} min left`;
+  const hours = Math.floor(minutes / 60);
+  return `about ${hours} h ${minutes % 60} min left`;
+}
+
 export function ScanClient({
   projectId,
   projectName,
@@ -601,6 +620,7 @@ export function ScanClient({
                     <span className="mono ml-auto text-[10px] text-muted">
                       {scan.startedAt ? `started ${timeAgo(scan.startedAt)}` : 'not started'}
                       {scan.completedAt ? ` · completed ${timeAgo(scan.completedAt)}` : ''}
+                      {estimateFinish(scan) ? ` · ${estimateFinish(scan)}` : ''}
                     </span>
                   </div>
 
@@ -619,7 +639,11 @@ export function ScanClient({
                   <ProgressBar
                     value={scan.progress.captured + scan.progress.failed}
                     max={Math.max(1, scan.progress.total)}
-                    label="Capture tasks"
+                    label={
+                      scan.progress.total > 0
+                        ? `Capture tasks — ${Math.round(((scan.progress.captured + scan.progress.failed) / Math.max(1, scan.progress.total)) * 100)}% done`
+                        : 'Finding pages — captures have not started yet'
+                    }
                     tone={scan.status === 'failed' ? 'warning' : 'accent'}
                   />
 

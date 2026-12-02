@@ -367,3 +367,11 @@ export interface ProviderKeyRecord extends ProviderKeyMeta {
   /** AES-256-GCM ciphertext, base64 `iv:tag:ciphertext`. Never leaves the server. */
   encryptedKey: string;
 }
+
+/** Per-user engine preferences. One row per owner. */
+export interface UserPreferences {
+  ownerId: string;
+  /** Built-in, keyless Veyra engine: answers from the user's own measured data only. */
+  veyraLocalEnabled: boolean;
+  updatedAt: string;
+}
