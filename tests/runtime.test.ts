@@ -129,6 +129,21 @@ describe('honest warnings', () => {
     expect(host.warnings.some((w) => /local disk/i.test(w))).toBe(true);
   });
 
+  it('drops the browser warning once worker auto-dispatch is configured', async () => {
+    process.env.VERCEL = '1';
+    process.env.GITHUB_WORKER_TOKEN = 'test-token';
+    process.env.GITHUB_WORKER_REPO = 'founda290/Veryra';
+    const r = await runtime();
+    const host = r.hostInfo('postgres', true, true);
+    expect(host.warnings.some((w) => /GITHUB_WORKER_TOKEN|serverless functions cannot run/i.test(w))).toBe(false);
+    expect(host.warnings).toEqual([]);
+    delete process.env.GITHUB_WORKER_TOKEN;
+    delete process.env.GITHUB_WORKER_REPO;
+    // Without the flag the honest instruction is kept.
+    const undismised = r.hostInfo('postgres', true);
+    expect(undismised.warnings).toEqual([r.NO_BROWSER_MESSAGE]);
+  });
+
   it('clears the artefact warning once a remote object store is configured', async () => {
     process.env.VERCEL = '1';
     const r = await runtime();
@@ -154,7 +169,7 @@ describe('browser module refuses a serverless host before importing an engine', 
     const probes = await probeEngines();
     expect(probes.map((p) => p.engine)).toEqual(['chromium', 'firefox', 'webkit']);
     expect(probes.every((p) => p.available === false)).toBe(true);
-    expect(probes[0].detail).toMatch(/serverless functions cannot run a browser/i);
+    expect(probes[0].detail).toMatch(/cannot run one/i);
     delete process.env.VERCEL;
   });
 });

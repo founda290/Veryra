@@ -11,6 +11,7 @@ import { DashboardClient } from '@/components/DashboardClient';
 import { EmptyState, ErrorNote, InfoNote } from '@/components/ui';
 import { hostInfo } from '@/lib/runtime';
 import { workerDispatchInfo } from '@/lib/worker-dispatch';
+import { storageInfo } from '@/lib/storage';
 import { IconScan, IconFolder, IconSpark, IconImage } from '@/components/icons';
 
 export const metadata: Metadata = { title: 'Dashboard' };
@@ -71,7 +72,14 @@ export default async function DashboardPage() {
         </div>
       </header>
 
-      <SystemBanner ai={ai} queue={queue} store={store.backend} supabaseConfigured={supabaseConfigured()} authMode={user.mode} host={hostInfo(store.backend)} />
+      <SystemBanner
+        ai={ai}
+        queue={queue}
+        store={store.backend}
+        supabaseConfigured={supabaseConfigured()}
+        authMode={user.mode}
+        host={hostInfo(store.backend, storageInfo().remote, workerDispatchInfo().configured)}
+      />
 
       <DashboardClient
         limits={{
@@ -272,11 +280,13 @@ function SystemBanner({
   }
   if (!ai.configured) {
     notes.push(
-      'AI: no provider configured. Measured analysis, capture, comparison and export all work; conversational instructions fall back to the deterministic parser. See AI-ORCHESTRATION.md.',
+      'AI: no operator provider configured. Measured analysis, capture, comparison and export all work; conversational instructions use the deterministic parser. Operators can add a provider via AI_* env vars, or each user can paste their own key in Settings → Bring your own key — see AI-ORCHESTRATION.md.',
     );
   }
   if (!queue.redisConfigured) {
-    notes.push('Queue: in-process mode with the same job contract. Set REDIS_URL to run the separate BullMQ worker pool.');
+    notes.push(
+      'Queue: in-process mode with the same durable job contract — the normal posture on serverless, where browser jobs are drained by the external worker. Set REDIS_URL only for a separate BullMQ worker pool.',
+    );
   }
   if (!host.browserPossibleOnHost) {
     const dispatch = workerDispatchInfo();

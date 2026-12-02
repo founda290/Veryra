@@ -4,6 +4,7 @@ import { probeEngines } from '@/lib/browser';
 import { aiStatus } from '@/lib/ai';
 import { probeObjectStore, storageInfo } from '@/lib/storage';
 import { hostInfo } from '@/lib/runtime';
+import { workerDispatchInfo } from '@/lib/worker-dispatch';
 import { json, serverError } from '@/lib/api';
 
 export const runtime = 'nodejs';
@@ -61,7 +62,7 @@ export async function GET(request: Request) {
     const queue = queueStats();
     const ai = aiStatus();
     const store = getStore();
-    const host = hostInfo(store.backend, storageInfo().remote);
+    const host = hostInfo(store.backend, storageInfo().remote, workerDispatchInfo().configured);
     const healthy = Object.values(checks).every((c) => c.ok);
 
     return json(

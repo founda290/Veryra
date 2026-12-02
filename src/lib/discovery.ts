@@ -14,6 +14,8 @@ export async function discoverPages(
   config: ScanConfig,
 ): Promise<{ pages: DiscoveredCandidate[]; robotsDisallows: string[]; notes: string[] }> {
   const notes: string[] = [];
+  // maxPages 0 = uncapped: discovery takes every page it can find.
+  const pageBudget = config.maxPages > 0 ? config.maxPages : Number.MAX_SAFE_INTEGER;
   const seen = new Map<string, DiscoveredCandidate>();
   const add = (raw: string, depth: number, source: DiscoveredCandidate['source']) => {
     const n = normalizeUrl(raw, { keepQuery: config.includeQueryParams });
@@ -67,7 +69,7 @@ export async function discoverPages(
   if (config.mode !== 'single' && config.maxDepth > 0) {
     const queue: DiscoveredCandidate[] = [...seen.values()].filter((p) => p.depth < config.maxDepth);
     const visitedFetch = new Set<string>();
-    while (queue.length && seen.size < config.maxPages) {
+    while (queue.length && seen.size < pageBudget) {
       const current = queue.shift()!;
       if (visitedFetch.has(current.url)) continue;
       visitedFetch.add(current.url);
@@ -81,12 +83,14 @@ export async function discoverPages(
           const n = normalizeUrl(link, { keepQuery: config.includeQueryParams });
           if (n) queue.push({ url: n, depth: current.depth + 1, source: 'link' });
         }
-        if (seen.size >= config.maxPages) break;
+        if (seen.size >= pageBudget) break;
       }
     }
   }
 
-  const pages = [...seen.values()].slice(0, config.maxPages);
-  notes.push(`Discovery complete: ${pages.length} page(s) within limits (max ${config.maxPages}, depth ${config.maxDepth}).`);
+  const pages = [...seen.values()].slice(0, pageBudget);
+  notes.push(
+    `Discovery complete: ${pages.length} page(s) within limits (max ${config.maxPages > 0 ? config.maxPages : 'no cap'}, depth ${config.maxDepth}).`,
+  );
   return { pages, robotsDisallows, notes };
 }
