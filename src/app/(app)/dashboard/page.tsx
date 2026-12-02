@@ -6,10 +6,11 @@ import { getStore, supabaseConfigured } from '@/lib/store';
 import { aiStatus } from '@/lib/ai';
 import { queueStats } from '@/lib/queue';
 import { DEVICE_PRESETS } from '@/lib/devices';
-import { MAX_ACTIVE_SCANS_PER_USER, MAX_PAGES_PER_SCAN, TEMP_TTL_HOURS } from '@/lib/scanner';
+import { scanLimits } from '@/lib/scanner';
 import { DashboardClient } from '@/components/DashboardClient';
 import { EmptyState, ErrorNote, InfoNote } from '@/components/ui';
 import { hostInfo } from '@/lib/runtime';
+import { workerDispatchInfo } from '@/lib/worker-dispatch';
 import { IconScan, IconFolder, IconSpark, IconImage } from '@/components/icons';
 
 export const metadata: Metadata = { title: 'Dashboard' };
@@ -20,6 +21,7 @@ export default async function DashboardPage() {
   if (!user) redirect('/login');
 
   const store = getStore();
+  const limits = scanLimits();
   const projects = await store.listProjects(user.id);
   const ai = aiStatus();
   const queue = queueStats();
@@ -72,7 +74,11 @@ export default async function DashboardPage() {
       <SystemBanner ai={ai} queue={queue} store={store.backend} supabaseConfigured={supabaseConfigured()} authMode={user.mode} host={hostInfo(store.backend)} />
 
       <DashboardClient
-        limits={{ maxActiveScansPerUser: MAX_ACTIVE_SCANS_PER_USER, maxPagesPerScan: MAX_PAGES_PER_SCAN, screenshotTtlHours: TEMP_TTL_HOURS }}
+        limits={{
+          maxActiveScansPerUser: limits.maxActiveScans,
+          maxPagesPerScan: limits.maxPages,
+          screenshotTtlHours: limits.screenshotTtlHours,
+        }}
         stats={{
           projects: projects.length,
           scans: recentScans.length,
@@ -214,7 +220,7 @@ export default async function DashboardPage() {
             <EmptyState
               icon={<IconImage size={26} />}
               title="Nothing saved yet"
-              body={`Captures are temporary by default and expire after ${TEMP_TTL_HOURS}h. Save one explicitly from the inspect workspace to keep it.`}
+              body={`Captures are temporary by default and expire after ${limits.screenshotTtlHours}h. Save one explicitly from the inspect workspace to keep it.`}
             />
           ) : (
             <ul className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3">
@@ -271,6 +277,12 @@ function SystemBanner({
   }
   if (!queue.redisConfigured) {
     notes.push('Queue: in-process mode with the same job contract. Set REDIS_URL to run the separate BullMQ worker pool.');
+  }
+  if (!host.browserPossibleOnHost) {
+    const dispatch = workerDispatchInfo();
+    if (dispatch.configured) {
+      notes.push(`Capture: browser jobs run on the external worker (auto-dispatch: ${dispatch.repo}@${dispatch.ref}).`);
+    }
   }
   if (!notes.length && !host.warnings.length) return null;
   return (

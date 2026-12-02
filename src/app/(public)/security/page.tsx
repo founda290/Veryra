@@ -10,7 +10,6 @@ export default function SecurityPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Trust model"
         title="Veyra accepts arbitrary URLs. That makes security the product."
         lede="Every scanned website is hostile input: its HTML, scripts, images and text are untrusted, and its DNS answers cannot be believed once. The controls below are implemented in code, not policy documents."
       />

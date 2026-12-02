@@ -156,7 +156,7 @@ supabase/migrations/   0001_init.sql (20 tables, RLS, indexes, triggers)
                        0002_cascade_integrity.sql (missing FKs → real cascade)
 scripts/               migrate.ts · seed.ts · smoke.ts
 workers/               browser-worker.ts
-tests/                 19 files, 252 tests
+tests/                 21 files, 273 tests
 *.md                   the 14 engineering documents listed below
 ```
 
@@ -186,7 +186,7 @@ npm run build        # production build
 npm start            # serve the build
 npm run lint         # eslint
 npm run typecheck    # tsc --noEmit
-npm test             # vitest run (236 pass · 16 skip offline)
+npm test             # vitest run (257 pass · 16 skip offline)
 npm run test:coverage
 npm run format       # prettier --write
 npm run worker       # standalone queue/browser worker
@@ -240,7 +240,7 @@ Summary — full detail in [SECURITY.md](SECURITY.md):
 ## Testing
 
 ```bash
-npm test         # 19 files · 252 tests · ~4s
+npm test         # 21 files · 273 tests · ~4s
 npm run smoke    # end-to-end API against a running instance
 npm run ui-audit # real-browser UI audit (needs Chromium)
 ```

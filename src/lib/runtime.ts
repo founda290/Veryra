@@ -37,9 +37,20 @@ export function writableDir(): string {
   return isServerless() ? path.join('/tmp', 'veyra') : path.join(process.cwd(), '.data');
 }
 
+/**
+ * Whether this host can plausibly run a browser at all. Not a probe — the
+ * authoritative per-engine availability check is `probeEngines()` in
+ * browser.ts. Serverless hosts cannot run one; the queue uses this to leave
+ * browser jobs queued for an external worker instead of burning attempts.
+ */
+export function browserPossibleOnHost(): boolean {
+  return !isServerless();
+}
+
 export const NO_BROWSER_MESSAGE =
   'Capture is unavailable on this host: serverless functions cannot run a browser. ' +
-  'Run workers/browser-worker.ts (a GitHub Actions worker, a VM or a hosted browser endpoint) against the same database and captures execute there.';
+  'Set GITHUB_WORKER_TOKEN to have the app dispatch the GitHub Actions browser worker automatically ' +
+  '(or run workers/browser-worker.ts on a VM against the same database) — captures execute there and results appear here.';
 
 /**
  * Warnings that must reach operators and users rather than staying in a doc:
@@ -82,7 +93,7 @@ export function hostInfo(storeBackend: 'postgres' | 'file', objectStoreRemote = 
     // authoritative availability check is `probeEngines()` in browser.ts, which
     // reports a real reason per engine (this sandbox, for example, is not
     // serverless and still cannot launch Chromium).
-    browserPossibleOnHost: !serverless,
+    browserPossibleOnHost: browserPossibleOnHost(),
     warnings: persistenceWarnings({ storeBackend, objectStoreRemote }),
   };
 }

@@ -4,6 +4,7 @@
 // eligible provider fails, callers receive an explicit AiUnavailableError and the
 // UI reports it. Deterministic analysis (src/lib/analysis.ts) works without AI.
 import { createHash } from 'node:crypto';
+import { resolvePlan } from './plans';
 import { logger } from './logger';
 import { getStore, uid, nowIso } from './store';
 
@@ -180,7 +181,11 @@ export function aiStatus(): {
 // store, so the gate holds across replicas and honours a changed limit without
 // a restart — a per-process counter would do neither.
 function dailyTokenBudget(): number {
-  return Number(process.env.AI_DAILY_TOKEN_BUDGET ?? 500_000);
+  const raw = process.env.AI_DAILY_TOKEN_BUDGET;
+  if (raw !== undefined && raw !== '') return Number(raw);
+  // No explicit limit: the active plan decides (self-hosted = uncapped, i.e.
+  // the gate is off; managed = 500k tokens/day).
+  return resolvePlan().aiDailyTokens;
 }
 
 function startOfUtcDay(): string {

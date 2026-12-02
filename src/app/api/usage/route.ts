@@ -1,7 +1,7 @@
 import { getStore } from '@/lib/store';
 import { queueStats } from '@/lib/queue';
 import { aiStatus } from '@/lib/ai';
-import { MAX_ACTIVE_SCANS_PER_USER, MAX_PAGES_PER_SCAN, MAX_CAPTURES_PER_SCAN, TEMP_TTL_HOURS } from '@/lib/scanner';
+import { scanLimits } from '@/lib/scanner';
 import { json, requireUserOr401, serverError } from '@/lib/api';
 
 export const runtime = 'nodejs';
@@ -13,6 +13,7 @@ export async function GET() {
     const auth = await requireUserOr401();
     if ('error' in auth) return auth.error;
     const store = getStore();
+    const limits = scanLimits();
     const [usage, projects] = await Promise.all([store.listUsage(auth.user.id), store.listProjects(auth.user.id)]);
 
     let scans = 0,
@@ -62,14 +63,17 @@ export async function GET() {
         recent: usage.slice(0, 25),
       },
       scanning: { projects: projects.length, scans, captured, failed, blocked, activeScans },
-      storage: { temporaryScreenshots: temporary, savedScreenshots: saved, temporaryTtlHours: TEMP_TTL_HOURS },
+      storage: { temporaryScreenshots: temporary, savedScreenshots: saved, temporaryTtlHours: limits.screenshotTtlHours },
       limits: {
-        maxActiveScansPerUser: MAX_ACTIVE_SCANS_PER_USER,
-        maxPagesPerScan: MAX_PAGES_PER_SCAN,
-        maxCapturesPerScan: MAX_CAPTURES_PER_SCAN,
+        plan: limits.planId,
+        planName: limits.planName,
+        maxActiveScansPerUser: limits.maxActiveScans,
+        maxPagesPerScan: limits.maxPages,
+        maxCapturesPerScan: limits.maxCaptures,
+        aiDailyTokens: limits.aiDailyTokens,
       },
       queue: { ...queueStats(), mode: queueStats().redisConfigured ? 'redis' : 'in-process' },
-      note: 'Free tiers have real ceilings. Limits are enforced in code and reported when hit — Veyra does not promise unlimited scanning, AI requests or browser execution.',
+      note: 'Limits come from the active plan (uncapped on the self-hosted plan means your own hardware is the limit). They are enforced in code and reported when hit — Veyra does not promise unlimited scanning on a shared host.',
     });
   } catch (e) {
     return serverError(e, 'usage');

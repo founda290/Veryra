@@ -239,3 +239,41 @@ describe('stale processing reaper', () => {
     expect(queued.some((j) => j.idempotencyKey === 'reap-1')).toBe(true);
   });
 });
+
+describe('browser jobs on a host without a browser', () => {
+  const ENV = ['VEYRA_SERVERLESS', 'GITHUB_WORKER_TOKEN', 'GITHUB_WORKER_REPO'];
+  const saved: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    for (const k of ENV) saved[k] = process.env[k];
+    process.env.VEYRA_SERVERLESS = '1';
+    delete process.env.GITHUB_WORKER_TOKEN;
+    delete process.env.GITHUB_WORKER_REPO;
+  });
+  afterEach(async () => {
+    for (const k of ENV) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+    const { resetWorkerDispatch } = await import('@/lib/worker-dispatch');
+    resetWorkerDispatch();
+  });
+
+  it('a browser job stays queued for an external worker instead of burning attempts', async () => {
+    const job = await insertJob({ type: 'page-capture', payload: { taskId: 't1', scanId: 's1' } });
+    const { runJob } = await import('@/lib/queue');
+    await runJob(job.id);
+    const after = await store.getJob(job.id);
+    expect(after?.status).toBe('queued');
+    expect(after?.attempts).toBe(0);
+    expect(after?.error).toBeNull();
+  });
+
+  it('a non-browser job still executes in-process on the same host', async () => {
+    const job = await insertJob({ type: 'image-processing', payload: { screenshotId: 'missing' } });
+    const { runJob, waitForQueueIdle } = await import('@/lib/queue');
+    await runJob(job.id);
+    await waitForQueueIdle(30_000);
+    const after = await store.getJob(job.id);
+    expect(after?.attempts).toBeGreaterThan(0);
+  });
+});

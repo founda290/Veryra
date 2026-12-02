@@ -5,8 +5,8 @@ import { getSessionUser } from '@/lib/auth';
 import { getStore } from '@/lib/store';
 import { aiStatus } from '@/lib/ai';
 import { queueStats } from '@/lib/queue';
-import { MAX_PAGES_PER_SCAN, MAX_CAPTURES_PER_SCAN, MAX_ACTIVE_SCANS_PER_USER, TEMP_TTL_HOURS } from '@/lib/scanner';
-import { EXPORT_TTL_HOURS } from '@/lib/exports';
+import { scanLimits } from '@/lib/scanner';
+import { formatCap } from '@/lib/plans';
 import { Panel, Stat, Chip, InfoNote, EmptyState } from '@/components/ui';
 import { IconGauge, IconSpark, IconScan, IconImage, IconExport } from '@/components/icons';
 
@@ -59,6 +59,7 @@ export default async function UsagePage() {
   const totalUnits = usage.reduce((s, u) => s + u.units, 0);
   const ai = aiStatus();
   const queue = queueStats();
+  const limits = scanLimits();
 
   return (
     <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-4 px-3 py-5 sm:px-4">
@@ -87,12 +88,12 @@ export default async function UsagePage() {
         <Stat
           label="Scans"
           value={scans}
-          hint={`${activeScans.length} active of ${MAX_ACTIVE_SCANS_PER_USER} allowed`}
-          tone={activeScans.length >= MAX_ACTIVE_SCANS_PER_USER ? 'warn' : undefined}
+          hint={`${activeScans.length} active of ${formatCap(limits.maxActiveScans)} allowed`}
+          tone={limits.maxActiveScans > 0 && activeScans.length >= limits.maxActiveScans ? 'warn' : undefined}
         />
         <Stat label="Captures" value={captured} tone="ok" hint={`${failed} failed · ${blocked} blocked`} />
-        <Stat label="Screenshots" value={temporary + saved} hint={`${saved} saved · ${temporary} temporary (${TEMP_TTL_HOURS}h)`} />
-        <Stat label="Exports" value={exportsCount} hint={`files kept ${EXPORT_TTL_HOURS}h`} />
+        <Stat label="Screenshots" value={temporary + saved} hint={`${saved} saved · ${temporary} temporary (${limits.screenshotTtlHours}h)`} />
+        <Stat label="Exports" value={exportsCount} hint={`files kept ${limits.exportTtlHours}h`} />
       </div>
 
       <div className="grid gap-4 xl:grid-cols-2">
@@ -162,12 +163,12 @@ export default async function UsagePage() {
               </ul>
             ) : (
               <p className="text-xs text-2">
-                No scans are running. Up to {MAX_ACTIVE_SCANS_PER_USER} may run concurrently per user; beyond that a new scan is refused with a backpressure
-                error rather than queued indefinitely.
+                No scans are running. Up to {formatCap(limits.maxActiveScans)} may run concurrently per user; beyond that a new scan is refused with a
+                backpressure error rather than queued indefinitely.
               </p>
             )}
             <InfoNote>
-              Per-scan ceilings: {MAX_PAGES_PER_SCAN} pages and {MAX_CAPTURES_PER_SCAN} capture tasks. A scan that hits a ceiling is marked{' '}
+              Per-scan ceilings: {formatCap(limits.maxPages)} pages and {formatCap(limits.maxCaptures)} capture tasks. A scan that hits a ceiling is marked{' '}
               <span className="mono">limitReached</span> and its result is labelled partial — never presented as complete.
             </InfoNote>
           </div>
@@ -184,8 +185,8 @@ export default async function UsagePage() {
             <div className="flex flex-wrap gap-1.5">
               <Chip active>{saved} saved</Chip>
               <Chip>{temporary} temporary</Chip>
-              <Chip>capture TTL {TEMP_TTL_HOURS}h</Chip>
-              <Chip>export TTL {EXPORT_TTL_HOURS}h</Chip>
+              <Chip>capture TTL {limits.screenshotTtlHours}h</Chip>
+              <Chip>export TTL {limits.exportTtlHours}h</Chip>
             </div>
             <p className="text-xs text-2">
               Temporary captures are purged by the maintenance job (<span className="mono">purge_expired_screenshots()</span> in Postgres,

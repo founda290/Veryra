@@ -5,6 +5,8 @@
 // The in-process queue is real (jobs execute asynchronously); it is not a mock.
 import { getStore, uid, nowIso } from './store';
 import { logger } from './logger';
+import { browserPossibleOnHost } from './runtime';
+import { dispatchBrowserWorker } from './worker-dispatch';
 import type { JobRecord } from './types';
 
 export type JobType =
@@ -18,6 +20,16 @@ export type JobType =
   | 'export-generation';
 
 const MAX_CONCURRENCY = Number(process.env.WORKER_CONCURRENCY || 2);
+
+/**
+ * Job types that need a real browser. On a host without one (serverless) these
+ * are left queued for an external worker instead of being attempted and
+ * dead-lettered with the same no-browser error on every attempt.
+ */
+export const BROWSER_JOB_TYPES: ReadonlySet<string> = new Set<string>([
+  'page-capture',
+  'design-preview',
+] as const satisfies readonly JobType[]);
 // Retry backoff is exponential from RETRY_BASE_MS, capped at RETRY_MAX_MS, plus
 // jitter so a burst of failures does not retry in lockstep. Both are tunable so
 // an operator (or a test run) can shorten the ladder.
@@ -122,6 +134,11 @@ export async function enqueueJob(input: {
   };
   await store.addJob(job);
   logger.info('queue', 'job enqueued', { jobId: job.id, type: job.type });
+  if (BROWSER_JOB_TYPES.has(input.type)) {
+    // Fire-and-forget: a failed dispatch must not fail the enqueue. The queue
+    // is durable and a later enqueue or a manual worker run picks the job up.
+    void dispatchBrowserWorker(`job-enqueued:${input.type}`).catch(() => undefined);
+  }
   track(runJob(job.id));
   return job;
 }
@@ -156,6 +173,10 @@ export async function runJob(jobId: string): Promise<void> {
     return;
   }
   if (!job || job.status === 'completed' || job.status === 'dead') return;
+  if (BROWSER_JOB_TYPES.has(job.type) && !browserPossibleOnHost()) {
+    logger.info('queue', 'browser job left queued for an external worker', { jobId: job.id, type: job.type });
+    return;
+  }
   await acquire();
   try {
     job.status = 'processing';

@@ -14,6 +14,7 @@ import { validateScanUrl, normalizeUrl } from './url-utils';
 import { putObject, getObject, deleteObject, checksum, screenshotKey } from './storage';
 import { thumbnail, convert, compareImages, cropRegion, type ImageFormat } from './image';
 import { analyseProfile, toRecommendations } from './analysis';
+import { resolvePlan } from './plans';
 import { operationsToCss } from './operations';
 import { logger } from './logger';
 import type {
@@ -31,11 +32,52 @@ import type {
   Audit,
 } from './types';
 
-export const TEMP_TTL_HOURS = Number(process.env.SCREENSHOT_TTL_HOURS || 24);
-export const MAX_ACTIVE_SCANS_PER_USER = Number(process.env.MAX_ACTIVE_SCANS_PER_USER || 2);
-export const MAX_PAGES_PER_SCAN = Number(process.env.MAX_PAGES_PER_SCAN || 40);
-export const MAX_CAPTURES_PER_SCAN = Number(process.env.MAX_CAPTURES_PER_SCAN || 240);
 const ACTIVE_STATES = ['queued', 'discovering', 'capturing', 'analysing'];
+
+// Limits come from the active plan (src/lib/plans.ts); an explicit environment
+// variable overrides the plan for operators who need a one-off ceiling. A cap
+// of 0 means uncapped — the self-hosted posture — and every consumer below
+// treats it that way. /api/meta and /api/usage report the resolved numbers.
+function envCap(name: string): number | null {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+export interface ScanLimits {
+  planId: string;
+  planName: string;
+  maxActiveScans: number;
+  maxPages: number;
+  maxCaptures: number;
+  screenshotTtlHours: number;
+  exportTtlHours: number;
+  aiDailyTokens: number;
+}
+
+export function scanLimits(): ScanLimits {
+  const plan = resolvePlan();
+  return {
+    planId: plan.id,
+    planName: plan.name,
+    maxActiveScans: envCap('MAX_ACTIVE_SCANS_PER_USER') ?? plan.maxActiveScans,
+    maxPages: envCap('MAX_PAGES_PER_SCAN') ?? plan.maxPages,
+    maxCaptures: envCap('MAX_CAPTURES_PER_SCAN') ?? plan.maxCaptures,
+    screenshotTtlHours: envCap('SCREENSHOT_TTL_HOURS') ?? plan.screenshotTtlHours,
+    exportTtlHours: envCap('EXPORT_TTL_HOURS') ?? plan.exportTtlHours,
+    aiDailyTokens: envCap('AI_DAILY_TOKEN_BUDGET') ?? plan.aiDailyTokens,
+  };
+}
+
+export function screenshotTtlHours(): number {
+  return scanLimits().screenshotTtlHours;
+}
+
+function clampCap(value: number, cap: number): number {
+  const floored = Math.max(1, Math.floor(value));
+  return cap > 0 ? Math.min(cap, floored) : floored;
+}
 
 export interface StartScanInput {
   ownerId: string;
@@ -51,12 +93,13 @@ export function mergeConfig(partial?: Partial<ScanConfig>): ScanConfig {
   const base = { ...DEFAULT_SCAN_CONFIG } as ScanConfig;
   const merged: ScanConfig = { ...base, ...(partial || {}) };
   merged.mode = ['single', 'site', 'selected'].includes(merged.mode) ? merged.mode : base.mode;
-  merged.maxPages = Math.max(1, Math.min(MAX_PAGES_PER_SCAN, Math.floor(merged.maxPages || base.maxPages)));
+  const limits = scanLimits();
+  merged.maxPages = clampCap(merged.maxPages || base.maxPages, limits.maxPages);
   merged.maxDepth = Math.max(0, Math.min(6, Math.floor(merged.maxDepth ?? base.maxDepth)));
   merged.delayMs = Math.max(0, Math.min(20000, Math.floor(merged.delayMs ?? base.delayMs)));
   merged.devices = (merged.devices?.length ? merged.devices : base.devices)
     .filter((d) => DEVICE_PRESETS.some((p) => p.id === d))
-    .slice(0, 8);
+    .slice(0, DEVICE_PRESETS.length);
   merged.engines = (merged.engines?.length ? merged.engines : base.engines)
     .filter((e): e is BrowserEngine => ['chromium', 'firefox', 'webkit'].includes(e))
     .slice(0, 3);
@@ -64,7 +107,7 @@ export function mergeConfig(partial?: Partial<ScanConfig>): ScanConfig {
     .filter((c): c is CaptureType => ['full-page', 'viewport'].includes(c))
     .slice(0, 2);
   merged.excludePatterns = (merged.excludePatterns || []).map(String).slice(0, 40);
-  merged.customUrls = (merged.customUrls || []).map(String).slice(0, MAX_PAGES_PER_SCAN);
+  merged.customUrls = (merged.customUrls || []).map(String).slice(0, limits.maxPages > 0 ? limits.maxPages : 1000);
   merged.readiness = ['domcontentloaded', 'load', 'networkidle'].includes(merged.readiness) ? merged.readiness : base.readiness;
   return merged;
 }
@@ -78,6 +121,7 @@ export async function startScan(input: StartScanInput): Promise<StartScanResult>
   if (!ssrf.ok) return { ok: false, error: ssrf.error || 'URL blocked by SSRF policy', code: 'ssrf-blocked' };
 
   const config = mergeConfig(input.config);
+  const limits = scanLimits();
   if (!config.devices.length) return { ok: false, error: 'Select at least one available device preset.', code: 'invalid-config' };
   if (!config.engines.length) return { ok: false, error: 'Select at least one browser engine.', code: 'invalid-config' };
   if (config.mode === 'selected' && !config.customUrls?.length) {
@@ -91,11 +135,11 @@ export async function startScan(input: StartScanInput): Promise<StartScanResult>
     const scans = await store.listScans(p.id, input.ownerId);
     totalActive += scans.filter((s) => ACTIVE_STATES.includes(s.status)).length;
   }
-  if (totalActive >= MAX_ACTIVE_SCANS_PER_USER) {
+  if (limits.maxActiveScans > 0 && totalActive >= limits.maxActiveScans) {
     return {
       ok: false,
       code: 'backpressure',
-      error: `You already have ${totalActive} scan(s) in progress (limit ${MAX_ACTIVE_SCANS_PER_USER}). Wait for one to finish and retry — no work is lost.`,
+      error: `You already have ${totalActive} scan(s) in progress (limit ${limits.maxActiveScans}). Wait for one to finish and retry — no work is lost.`,
     };
   }
 
@@ -164,7 +208,7 @@ export async function executeJob(job: JobRecord): Promise<void> {
 }
 
 function expiry(): string {
-  return new Date(Date.now() + TEMP_TTL_HOURS * 3600_000).toISOString();
+  return new Date(Date.now() + screenshotTtlHours() * 3600_000).toISOString();
 }
 
 async function persistScreenshot(
@@ -186,6 +230,7 @@ async function persistScreenshot(
 // ---- discovery -----------------------------------------------------------
 async function runDiscovery(job: JobRecord): Promise<void> {
   const store = getStore();
+  const limits = scanLimits();
   const scanId = String(job.payload.scanId || job.scanId);
   const scan = await store.getScan(scanId, job.ownerId);
   if (!scan) throw new Error(`Scan ${scanId} not found`);
@@ -238,7 +283,7 @@ async function runDiscovery(job: JobRecord): Promise<void> {
       if (!device) continue;
       for (const engine of scan.config.engines) {
         for (const captureType of captureTypes) {
-          if (tasks.length >= MAX_CAPTURES_PER_SCAN) {
+          if (limits.maxCaptures > 0 && tasks.length >= limits.maxCaptures) {
             limitHit = true;
             break outer;
           }
@@ -264,7 +309,7 @@ async function runDiscovery(job: JobRecord): Promise<void> {
   }
   if (limitHit) {
     scan.limitReached = true;
-    scan.notes.push(`Capture task limit (${MAX_CAPTURES_PER_SCAN}) reached; remaining device/engine combinations were not scheduled.`);
+    scan.notes.push(`Capture task limit (${limits.maxCaptures}) reached; remaining device/engine combinations were not scheduled.`);
   }
   for (const t of tasks) await store.addTask(t);
 

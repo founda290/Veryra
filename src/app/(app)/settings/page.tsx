@@ -7,11 +7,12 @@ import { aiStatus } from '@/lib/ai';
 import { queueStats } from '@/lib/queue';
 import { probeEngines } from '@/lib/browser';
 import { DEVICE_PRESETS, BROWSER_PROFILES, DEFAULT_SCAN_CONFIG } from '@/lib/devices';
-import { MAX_PAGES_PER_SCAN, MAX_CAPTURES_PER_SCAN, MAX_ACTIVE_SCANS_PER_USER, TEMP_TTL_HOURS } from '@/lib/scanner';
-import { EXPORT_TTL_HOURS } from '@/lib/exports';
+import { scanLimits } from '@/lib/scanner';
+import { formatCap } from '@/lib/plans';
 import { MAX_BODY_BYTES } from '@/lib/api';
 import { SUPPORTED_FORMATS } from '@/lib/image';
 import { storageInfo } from '@/lib/storage';
+import { workerDispatchInfo } from '@/lib/worker-dispatch';
 import { Panel, Chip, Stat, InfoNote } from '@/components/ui';
 import { IconShield, IconLock, IconLayers, IconDevice, IconSpark, IconGauge, IconExport, IconCode } from '@/components/icons';
 
@@ -28,9 +29,11 @@ export default async function SettingsPage() {
   if (!user) redirect('/login');
 
   const store = getStore();
+  const limits = scanLimits();
   const ai = aiStatus();
   const queue = queueStats();
   const objects = storageInfo();
+  const dispatch = workerDispatchInfo();
   const engines = await probeEngines();
   const projects = await store.listProjects(user.id);
 
@@ -156,13 +159,13 @@ export default async function SettingsPage() {
               <Chip active={supabaseConfigured()}>Supabase configured</Chip>
               <Chip>backend {store.backend}</Chip>
               <Chip>projects {projects.length}</Chip>
-              <Chip>capture TTL {TEMP_TTL_HOURS}h</Chip>
-              <Chip>export TTL {EXPORT_TTL_HOURS}h</Chip>
+              <Chip>capture TTL {limits.screenshotTtlHours}h</Chip>
+              <Chip>export TTL {limits.exportTtlHours}h</Chip>
             </div>
             <InfoNote>
-              Captures are <strong>temporary by default</strong> and are purged after {TEMP_TTL_HOURS}h by the maintenance job. Saving a capture is explicit
-              consent and copies the object to a permanent key. Exports live {EXPORT_TTL_HOURS}h. HTML snapshots are retained with the scan because previews
-              depend on them.
+              Captures are <strong>temporary by default</strong> and are purged after {limits.screenshotTtlHours}h by the maintenance job. Saving a capture is
+              explicit consent and copies the object to a permanent key. Exports live {limits.exportTtlHours}h. HTML snapshots are retained with the scan
+              because previews depend on them.
             </InfoNote>
             <ul className="flex flex-col gap-1 text-xs text-2">
               <li>
@@ -176,7 +179,8 @@ export default async function SettingsPage() {
                   <>
                     {' '}
                     — <span className="mono">{objects.root}</span> (git-ignored). Local disk is per-instance: on a serverless host artefacts are lost when the
-                    instance is recycled, so set <span className="mono">SUPABASE_STORAGE_BUCKET</span> for a durable bucket.
+                    instance is recycled. Supabase Storage is used automatically whenever service credentials are present;{' '}
+                    <span className="mono">VEYRA_OBJECT_STORE=local</span> forces disk.
                   </>
                 )}
               </li>
@@ -260,6 +264,20 @@ export default async function SettingsPage() {
               {DEVICE_PRESETS.length} device presets are emulated viewports with real scale factors and user agents — not physical devices. Firefox and WebKit
               require the Playwright worker image; captures on unavailable engines fail with a recorded error instead of silently substituting Chromium.
             </p>
+            <InfoNote tone={dispatch.configured ? 'info' : 'warn'}>
+              {dispatch.configured ? (
+                <>
+                  Browser jobs auto-dispatch to the GitHub Actions worker (<span className="mono">{dispatch.repo}</span> @{' '}
+                  <span className="mono">{dispatch.ref}</span>) and results appear here when the run drains the queue.
+                </>
+              ) : (
+                <>
+                  Browser jobs queue for an external worker. Set <span className="mono">GITHUB_WORKER_TOKEN</span> (with{' '}
+                  <span className="mono">actions:write</span>) for automatic dispatch, or run <span className="mono">npm run worker</span> anywhere a browser
+                  can start.
+                </>
+              )}
+            </InfoNote>
           </div>
         </Panel>
 
@@ -272,9 +290,10 @@ export default async function SettingsPage() {
         >
           <div className="flex flex-col gap-2.5">
             <div className="flex flex-wrap gap-1.5">
-              <Chip>max pages/scan {MAX_PAGES_PER_SCAN}</Chip>
-              <Chip>max captures/scan {MAX_CAPTURES_PER_SCAN}</Chip>
-              <Chip>active scans/user {MAX_ACTIVE_SCANS_PER_USER}</Chip>
+              <Chip>plan {limits.planName}</Chip>
+              <Chip>max pages/scan {formatCap(limits.maxPages)}</Chip>
+              <Chip>max captures/scan {formatCap(limits.maxCaptures)}</Chip>
+              <Chip>active scans/user {formatCap(limits.maxActiveScans)}</Chip>
               <Chip>request body {Math.round(MAX_BODY_BYTES / 1024)} KB</Chip>
               <Chip>default devices {DEFAULT_SCAN_CONFIG.devices.join(', ')}</Chip>
             </div>
@@ -311,8 +330,8 @@ export default async function SettingsPage() {
               ))}
             </div>
             <p className="text-xs text-2">
-              Exports run as background jobs and are stored for {EXPORT_TTL_HOURS}h. The ZIP handoff is a brief for your own coding agent — Veyra never claims
-              to have written files into a repository or deployed a change.
+              Exports run as background jobs and are stored for {limits.exportTtlHours}h. The ZIP handoff is a brief for your own coding agent — Veyra never
+              claims to have written files into a repository or deployed a change.
             </p>
           </div>
         </Panel>

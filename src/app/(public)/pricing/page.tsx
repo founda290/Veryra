@@ -11,7 +11,6 @@ export default function PricingPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Cost model"
         title="Free-first, with limits stated plainly"
         lede="Veyra is MIT licensed and runs entirely on free-tier or self-hosted infrastructure. Nothing here is unlimited — free tiers have ceilings, and Veyra reports them instead of hiding them."
         actions={
@@ -27,12 +26,12 @@ export default function PricingPage() {
             {
               name: 'Self-hosted',
               price: '$0',
-              note: 'MIT licence, your infrastructure',
+              note: 'MIT licence, your infrastructure — the highest plan',
               lines: [
-                'Unlimited scans within your own hardware limits',
-                'Postgres + Redis via docker compose',
-                'Chromium worker image included',
-                'Any OpenAI-compatible model, including local',
+                'Scan and capture ceilings uncapped: your hardware is the limit',
+                'Capture worker as plain Node — GitHub Actions workflow or a VM',
+                'Postgres + Supabase Storage, or bring your own',
+                'Any OpenAI-compatible model, including local, with the AI budget gate off',
                 'Every feature in the repository',
               ],
               cta: { href: '/docs/deployment', label: 'Deployment guide' },
@@ -41,14 +40,14 @@ export default function PricingPage() {
             {
               name: 'Managed free tier',
               price: '$0',
-              note: 'Default quotas, configurable',
+              note: 'Default quotas, configurable — the default plan',
               lines: [
                 '2 concurrent scans per user',
                 'Up to 40 pages per scan',
                 'Up to 240 capture tasks per scan',
                 'Screenshots temporary for 24h',
                 'Exports retained 72h',
-                'AI only if you supply a provider key',
+                'AI only if you supply a provider key, capped at 500k tokens/user/day',
               ],
               cta: { href: '/login?mode=signup', label: 'Create an account' },
               primary: true,
@@ -109,6 +108,12 @@ export default function PricingPage() {
 
         <section className="flex flex-col gap-3">
           <h2 className="text-[length:var(--text-2xl)]">Default quotas and the variables that change them</h2>
+          <Callout tone="info" title="How plans resolve">
+            A plan is the quota profile this deployment runs with, not a purchase. It resolves from <span className="mono">VEYRA_PLAN</span> when set; otherwise
+            a deployment without Supabase auth (a single operator on their own machine) runs the self-hosted profile with uncapped scan and capture ceilings,
+            and a Supabase deployment runs the managed profile above. Every limit can still be overridden by its environment variable, and the active plan and
+            numbers are reported by <span className="mono">/api/meta</span> and <span className="mono">/settings/usage</span>.
+          </Callout>
           <SpecTable
             head={['Limit', 'Default', 'Environment variable', 'What happens at the limit']}
             rows={[

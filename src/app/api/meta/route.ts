@@ -5,11 +5,11 @@ import { SKILLS } from '@/lib/skills';
 import { SUPPORTED_FORMATS } from '@/lib/image';
 import { aiStatus } from '@/lib/ai';
 import { queueStats } from '@/lib/queue';
-import { MAX_PAGES_PER_SCAN, MAX_CAPTURES_PER_SCAN, MAX_ACTIVE_SCANS_PER_USER, TEMP_TTL_HOURS } from '@/lib/scanner';
-import { EXPORT_TTL_HOURS } from '@/lib/exports';
+import { scanLimits } from '@/lib/scanner';
 import { getStore, supabaseConfigured } from '@/lib/store';
 import { hostInfo } from '@/lib/runtime';
 import { storageInfo } from '@/lib/storage';
+import { workerDispatchInfo } from '@/lib/worker-dispatch';
 import { supabaseAuthConfigured, localAuthAllowed } from '@/lib/auth';
 import { json, serverError } from '@/lib/api';
 
@@ -29,17 +29,21 @@ export async function GET(request: Request) {
       ? await probeEngines()
       : BROWSER_PROFILES.map((p) => ({ engine: p.engine, available: p.available, detail: p.availabilityNote }));
     const store = getStore();
+    const limits = scanLimits();
     return json({
       devices: DEVICE_PRESETS,
       browserProfiles: BROWSER_PROFILES,
       engines,
       defaultScanConfig: DEFAULT_SCAN_CONFIG,
       limits: {
-        maxPagesPerScan: MAX_PAGES_PER_SCAN,
-        maxCapturesPerScan: MAX_CAPTURES_PER_SCAN,
-        maxActiveScansPerUser: MAX_ACTIVE_SCANS_PER_USER,
-        screenshotTtlHours: TEMP_TTL_HOURS,
-        exportTtlHours: EXPORT_TTL_HOURS,
+        plan: limits.planId,
+        planName: limits.planName,
+        maxPagesPerScan: limits.maxPages,
+        maxCapturesPerScan: limits.maxCaptures,
+        maxActiveScansPerUser: limits.maxActiveScans,
+        screenshotTtlHours: limits.screenshotTtlHours,
+        exportTtlHours: limits.exportTtlHours,
+        aiDailyTokens: limits.aiDailyTokens,
       },
       operations: OPERATION_TYPES,
       exportFormats: SUPPORTED_FORMATS,
@@ -64,6 +68,7 @@ export async function GET(request: Request) {
         supabaseConfigured: supabaseConfigured(),
         auth: supabaseAuthConfigured() ? 'supabase' : localAuthAllowed() ? 'local' : 'none',
         queue: { ...queueStats(), mode: queueStats().redisConfigured ? 'redis' : 'in-process' },
+        workerDispatch: workerDispatchInfo(),
         ai: aiStatus(),
       },
     });

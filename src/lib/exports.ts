@@ -7,6 +7,7 @@
 // checks that the receiving team maps onto their own codebase.
 import JSZip from 'jszip';
 import { getStore, uid, nowIso } from './store';
+import { resolvePlan } from './plans';
 import { enqueueJob } from './queue';
 import { putObject, getObject } from './storage';
 import { convert, type ImageFormat } from './image';
@@ -26,7 +27,11 @@ import type {
   DesignOperation,
 } from './types';
 
-export const EXPORT_TTL_HOURS = Number(process.env.EXPORT_TTL_HOURS || 72);
+export function exportTtlHours(): number {
+  const raw = process.env.EXPORT_TTL_HOURS;
+  if (raw !== undefined && raw !== '') return Number(raw);
+  return resolvePlan().exportTtlHours;
+}
 
 export interface ExportOptions {
   scanId?: string;
@@ -659,7 +664,7 @@ export async function createExport(input: {
     bytes: null,
     error: null,
     options: (input.options ?? {}) as Record<string, unknown>,
-    expiresAt: new Date(Date.now() + EXPORT_TTL_HOURS * 3600_000).toISOString(),
+    expiresAt: new Date(Date.now() + exportTtlHours() * 3600_000).toISOString(),
     createdAt: nowIso(),
   };
   const created = await store.addExport(record);
