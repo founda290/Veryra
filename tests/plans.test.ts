@@ -95,6 +95,20 @@ describe('mergeConfig under each plan', () => {
     expect(merged.maxPages).toBe(500);
   });
 
+  it('treats maxPages 0 as no explicit limit, resolved by the plan', async () => {
+    delete process.env.VEYRA_PLAN;
+    const { mergeConfig } = await import('@/lib/scanner');
+    expect(mergeConfig({ maxPages: 0 }).maxPages).toBe(0);
+    process.env.VEYRA_PLAN = 'managed';
+    expect(mergeConfig({ maxPages: 0 }).maxPages).toBe(40);
+  });
+
+  it('respects a custom page limit within the plan cap', async () => {
+    process.env.VEYRA_PLAN = 'managed';
+    const { mergeConfig } = await import('@/lib/scanner');
+    expect(mergeConfig({ maxPages: 25 }).maxPages).toBe(25);
+  });
+
   it('keeps the full device matrix and maximum depth by default', async () => {
     const { mergeConfig } = await import('@/lib/scanner');
     const { DEVICE_PRESETS } = await import('@/lib/devices');

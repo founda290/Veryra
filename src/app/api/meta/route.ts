@@ -64,7 +64,7 @@ export async function GET(request: Request) {
       system: {
         store: store.backend,
         objectStore: storageInfo(),
-        host: hostInfo(store.backend, storageInfo().remote),
+        host: hostInfo(store.backend, storageInfo().remote, workerDispatchInfo().configured),
         supabaseConfigured: supabaseConfigured(),
         auth: supabaseAuthConfigured() ? 'supabase' : localAuthAllowed() ? 'local' : 'none',
         queue: { ...queueStats(), mode: queueStats().redisConfigured ? 'redis' : 'in-process' },

@@ -74,11 +74,6 @@ export function screenshotTtlHours(): number {
   return scanLimits().screenshotTtlHours;
 }
 
-function clampCap(value: number, cap: number): number {
-  const floored = Math.max(1, Math.floor(value));
-  return cap > 0 ? Math.min(cap, floored) : floored;
-}
-
 export interface StartScanInput {
   ownerId: string;
   projectId: string;
@@ -94,7 +89,13 @@ export function mergeConfig(partial?: Partial<ScanConfig>): ScanConfig {
   const merged: ScanConfig = { ...base, ...(partial || {}) };
   merged.mode = ['single', 'site', 'selected'].includes(merged.mode) ? merged.mode : base.mode;
   const limits = scanLimits();
-  merged.maxPages = clampCap(merged.maxPages || base.maxPages, limits.maxPages);
+  // maxPages 0 = "no explicit limit": on an uncapped plan the scan takes every
+  // discoverable page; on a capped plan it resolves to the plan ceiling. A
+  // custom positive value is always respected, within the plan cap when one
+  // exists.
+  const requestedPages = Math.max(0, Math.floor(merged.maxPages ?? base.maxPages));
+  merged.maxPages =
+    limits.maxPages > 0 ? (requestedPages > 0 ? Math.min(requestedPages, limits.maxPages) : limits.maxPages) : requestedPages;
   merged.maxDepth = Math.max(0, Math.min(6, Math.floor(merged.maxDepth ?? base.maxDepth)));
   merged.delayMs = Math.max(0, Math.min(20000, Math.floor(merged.delayMs ?? base.delayMs)));
   merged.devices = (merged.devices?.length ? merged.devices : base.devices)
@@ -243,7 +244,7 @@ async function runDiscovery(job: JobRecord): Promise<void> {
   if (robotsDisallows.length) {
     scan.notes.push(`robots.txt parsed (${robotsDisallows.length} disallow rule(s)); matching URLs are marked blocked, not captured.`);
   }
-  if (pages.length >= scan.config.maxPages) {
+  if (scan.config.maxPages > 0 && pages.length >= scan.config.maxPages) {
     scan.limitReached = true;
     scan.notes.push(`Page limit (${scan.config.maxPages}) reached — this is a partial scan of the site, not a complete one.`);
   }

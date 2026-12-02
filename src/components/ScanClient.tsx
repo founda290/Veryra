@@ -97,11 +97,11 @@ export function ScanClient({
 
   const [url, setUrl] = useState('');
   const [mode, setMode] = useState<ScanConfig['mode']>('site');
-  // Full scan by default: every device preset, the maximum crawl depth and as
-  // many pages as the active plan allows. A ceiling of 0 means the plan is
-  // uncapped (self-hosted) and the form's default page budget is the form's
-  // own sensible 100 — the scanner never lies about what it will run.
-  const [maxPages, setMaxPages] = useState(limits.maxPagesPerScan > 0 ? Math.min(40, limits.maxPagesPerScan) : 100);
+  // Full scan by default: every device preset, the maximum crawl depth and —
+  // when the plan allows it — no page limit at all (maxPages 0 = every page
+  // discovery finds). A custom positive value is always respected, within the
+  // plan cap when the plan has one.
+  const [maxPages, setMaxPages] = useState(limits.maxPagesPerScan > 0 ? limits.maxPagesPerScan : 0);
   const [maxDepth, setMaxDepth] = useState(6);
   const [selected, setSelected] = useState<string[]>(devices.map((d) => d.id));
   const [engines, setEngines] = useState<ScanConfig['engines']>(['chromium']);
@@ -116,6 +116,7 @@ export function ScanClient({
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<'pages' | 'tasks' | 'log'>('pages');
   const [engineProbe, setEngineProbe] = useState<{ engine: string; available: boolean; detail: string }[] | null>(null);
+  const [dispatchConfigured, setDispatchConfigured] = useState(false);
 
   const [scan, setScan] = useState<ScanSummary | null>(initialActive);
   const [pages, setPages] = useState<PageRow[]>(initialPages);
@@ -207,7 +208,10 @@ export function ScanClient({
         const res = await fetch('/api/meta?engines=1', { cache: 'no-store' });
         if (res.ok) {
           const json = await res.json();
-          if (!cancelled) setEngineProbe(json.engines);
+          if (!cancelled) {
+            setEngineProbe(json.engines);
+            setDispatchConfigured(Boolean(json?.system?.workerDispatch?.configured));
+          }
         }
       } catch {
         /* engine probe is advisory only */
@@ -219,7 +223,17 @@ export function ScanClient({
   }, []);
 
   const estimatedTasks = useMemo(() => {
-    const pageCount = mode === 'single' ? 1 : limits.maxPagesPerScan > 0 ? Math.min(maxPages, limits.maxPagesPerScan) : maxPages;
+    const pageCount: number | null =
+      mode === 'single'
+        ? 1
+        : maxPages > 0
+          ? limits.maxPagesPerScan > 0
+            ? Math.min(maxPages, limits.maxPagesPerScan)
+            : maxPages
+          : limits.maxPagesPerScan > 0
+            ? limits.maxPagesPerScan
+            : null;
+    if (pageCount == null) return null;
     const estimate = pageCount * selected.length * engines.length * captureTypes.length;
     return limits.maxCapturesPerScan > 0 ? Math.min(estimate, limits.maxCapturesPerScan) : estimate;
   }, [mode, maxPages, selected, engines, captureTypes, limits]);
@@ -345,10 +359,18 @@ export function ScanClient({
       </header>
 
       {!chromiumAvailable ? (
-        <ErrorNote>
-          Chromium could not be launched on this worker: {engineProbe?.find((e) => e.engine === 'chromium')?.detail}. Captures will fail until the browser
-          dependencies are installed — see <span className="mono">BROWSER-ENGINE.md</span>. Discovery and analysis of existing data still work.
-        </ErrorNote>
+        dispatchConfigured ? (
+          <InfoNote>
+            Browser captures run on the GitHub Actions worker (auto-dispatch: captures execute there and results appear here). This host cannot run a browser by
+            design — nothing is missing. Firefox and WebKit additionally need a worker with the Playwright builds — see{' '}
+            <span className="mono">BROWSER-ENGINE.md</span>.
+          </InfoNote>
+        ) : (
+          <ErrorNote>
+            Chromium could not be launched on this worker: {engineProbe?.find((e) => e.engine === 'chromium')?.detail}. Captures will fail until the browser
+            dependencies are installed — see <span className="mono">BROWSER-ENGINE.md</span>. Discovery and analysis of existing data still work.
+          </ErrorNote>
+        )
       ) : null}
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
@@ -385,15 +407,31 @@ export function ScanClient({
           ) : null}
 
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Max pages" htmlFor="scan-pages" hint={limits.maxPagesPerScan > 0 ? `cap ${limits.maxPagesPerScan}` : 'no cap'}>
-              <Input
-                id="scan-pages"
-                type="number"
-                min={1}
-                {...(limits.maxPagesPerScan > 0 ? { max: limits.maxPagesPerScan } : {})}
-                value={maxPages}
-                onChange={(e) => setMaxPages(Number(e.target.value))}
-              />
+            <Field
+              label="Max pages"
+              htmlFor="scan-pages"
+              hint={limits.maxPagesPerScan > 0 ? `plan cap ${limits.maxPagesPerScan}` : maxPages > 0 ? 'custom limit' : 'no cap — every discoverable page'}
+            >
+              <div className="flex items-center gap-2">
+                <Input
+                  id="scan-pages"
+                  type="number"
+                  min={1}
+                  {...(limits.maxPagesPerScan > 0 ? { max: limits.maxPagesPerScan } : {})}
+                  value={maxPages > 0 ? maxPages : ''}
+                  placeholder={limits.maxPagesPerScan > 0 ? String(limits.maxPagesPerScan) : 'No cap'}
+                  disabled={maxPages === 0}
+                  onChange={(e) => setMaxPages(Math.max(1, Math.floor(Number(e.target.value) || 0)))}
+                />
+                <label className="flex shrink-0 items-center gap-1.5 text-sm" title="Scan every page discovery finds, with no page limit">
+                  <input
+                    type="checkbox"
+                    checked={maxPages === 0}
+                    onChange={(e) => setMaxPages(e.target.checked ? 0 : limits.maxPagesPerScan > 0 ? limits.maxPagesPerScan : 100)}
+                  />
+                  No cap
+                </label>
+              </div>
             </Field>
             <Field label="Max depth" htmlFor="scan-depth" hint="0 = seed page only">
               <Input
@@ -509,7 +547,14 @@ export function ScanClient({
 
           <div className="flex flex-col gap-2 border-t pt-3" style={{ borderColor: 'var(--color-border)' }}>
             <div className="flex flex-wrap items-center gap-1.5 mono text-[10px] text-muted">
-              <IconLayers size={12} /> ≈ {estimatedTasks} capture task(s)
+              <IconLayers size={12} />{' '}
+              {estimatedTasks == null ? (
+                <>
+                  every discoverable page × {selected.length} device(s) × {engines.length} engine(s) × {captureTypes.length} capture type(s)
+                </>
+              ) : (
+                <>≈ {estimatedTasks} capture task(s)</>
+              )}
               <span className="text-muted">({limits.maxCapturesPerScan > 0 ? `cap ${limits.maxCapturesPerScan}` : 'uncapped'})</span>
             </div>
             <Button type="submit" variant="primary" size="lg" loading={busy} disabled={busy}>
@@ -605,7 +650,7 @@ export function ScanClient({
 
                   <div className="flex flex-wrap gap-1.5">
                     <Chip>mode {scan.config.mode}</Chip>
-                    <Chip>max {scan.config.maxPages} pages</Chip>
+                    <Chip>{scan.config.maxPages > 0 ? `max ${scan.config.maxPages} pages` : 'no page cap'}</Chip>
                     <Chip>depth {scan.config.maxDepth}</Chip>
                     <Chip>{scan.config.devices.length} device(s)</Chip>
                     <Chip>{scan.config.engines.join(', ')}</Chip>

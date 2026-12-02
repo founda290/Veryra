@@ -1,6 +1,7 @@
 import { getStore } from '@/lib/store';
 import { json, notFound, requireUserOr401, serverError } from '@/lib/api';
-import { queueStats } from '@/lib/queue';
+import { queueStats, reapStaleJobs } from '@/lib/queue';
+import { dispatchBrowserWorker } from '@/lib/worker-dispatch';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,6 +17,34 @@ export async function GET(request: Request, ctx: Ctx) {
     const store = getStore();
     const scan = await store.getScan(scanId, auth.user.id);
     if (!scan) return notFound('Scan');
+
+    // Self-healing on a serverless web tier: the external worker (GitHub
+    // Actions) is the sole executor, so the poll is the natural place to
+    // recover interrupted work. Jobs whose process died mid-run are re-queued
+    // by the stale reaper, and while the scan is active with work waiting the
+    // poll nudges the worker (cooldown-throttled, best-effort).
+    let workerNudged = false;
+    if (['queued', 'discovering', 'capturing', 'analysing'].includes(scan.status)) {
+      try {
+        await reapStaleJobs();
+      } catch {
+        /* best-effort */
+      }
+      try {
+        const scanJobs = await store.listJobs(scanId);
+        if (scanJobs.some((j) => j.status === 'queued')) {
+          void (async () => {
+            const { after } = await import('next/server');
+            after(() => dispatchBrowserWorker(`scan-poll:${scanId}`).catch(() => undefined));
+          })().catch(() => {
+            void dispatchBrowserWorker(`scan-poll:${scanId}`).catch(() => undefined);
+          });
+          workerNudged = true;
+        }
+      } catch {
+        /* best-effort */
+      }
+    }
 
     const url = new URL(request.url);
     const detail = url.searchParams.get('detail') !== '0';
@@ -64,6 +93,7 @@ export async function GET(request: Request, ctx: Ctx) {
         createdAt: s.createdAt,
       })),
       queue: queueStats(),
+      workerNudged,
     });
   } catch (e) {
     return serverError(e, 'get scan');

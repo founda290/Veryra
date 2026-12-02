@@ -5,7 +5,7 @@
 // The in-process queue is real (jobs execute asynchronously); it is not a mock.
 import { getStore, uid, nowIso } from './store';
 import { logger } from './logger';
-import { browserPossibleOnHost } from './runtime';
+import { browserPossibleOnHost, isServerless } from './runtime';
 import { dispatchBrowserWorker } from './worker-dispatch';
 import type { JobRecord } from './types';
 
@@ -134,13 +134,42 @@ export async function enqueueJob(input: {
   };
   await store.addJob(job);
   logger.info('queue', 'job enqueued', { jobId: job.id, type: job.type });
-  if (BROWSER_JOB_TYPES.has(input.type)) {
-    // Fire-and-forget: a failed dispatch must not fail the enqueue. The queue
-    // is durable and a later enqueue or a manual worker run picks the job up.
-    void dispatchBrowserWorker(`job-enqueued:${input.type}`).catch(() => undefined);
+  if (isServerless()) {
+    // A serverless web tier never executes jobs: the function freezes when the
+    // response is sent, killing in-process work mid-flight (a scan froze in
+    // `discovering` exactly this way, and a dispatch fetch never completed).
+    // Every job stays queued for the external worker — the GitHub Actions
+    // runner drains the whole queue, all types — and every enqueue nudges it
+    // with a workflow_dispatch (the built-in cooldown throttles a large
+    // fan-out to one dispatch per window). Best-effort by contract: a failed
+    // nudge never fails the enqueue.
+    logger.info('queue', 'job left queued for the external worker', { jobId: job.id, type: job.type });
+    nudgeExternalWorker(`job-enqueued:${input.type}`);
+    return job;
   }
   track(runJob(job.id));
+  if (BROWSER_JOB_TYPES.has(input.type) && !browserPossibleOnHost()) {
+    // A long-lived host without a browser (a VM without Chromium): the job
+    // stays queued for an external worker; nudge it best-effort.
+    void dispatchBrowserWorker(`job-enqueued:${input.type}`).catch(() => undefined);
+  }
   return job;
+}
+
+/**
+ * Nudge the external worker after the response has been sent. A bare floating
+ * promise is frozen together with the serverless function, so `after()` runs
+ * the dispatch post-response while keeping the function alive until it
+ * settles; outside a request scope (tests, the standalone worker) `after()`
+ * throws and the plain floating promise remains.
+ */
+function nudgeExternalWorker(reason: string): void {
+  void (async () => {
+    const { after } = await import('next/server');
+    after(() => dispatchBrowserWorker(reason).catch(() => undefined));
+  })().catch(() => {
+    void dispatchBrowserWorker(reason).catch(() => undefined);
+  });
 }
 
 async function acquire(): Promise<void> {

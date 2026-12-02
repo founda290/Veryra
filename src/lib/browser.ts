@@ -5,7 +5,8 @@
 import type { DevicePreset } from './devices';
 import type { BrowserEngine } from './types';
 import { logger } from './logger';
-import { isServerless, NO_BROWSER_MESSAGE } from './runtime';
+import { EXTERNAL_CAPTURE_MESSAGE, isServerless, NO_BROWSER_MESSAGE } from './runtime';
+import { workerDispatchInfo } from './worker-dispatch';
 
 export interface EngineProbe {
   engine: BrowserEngine;
@@ -41,9 +42,29 @@ async function getBrowser(): Promise<unknown> {
 export async function probeEngines(): Promise<EngineProbe[]> {
   const probes: EngineProbe[] = [];
   if (isServerless()) {
-    probes.push({ engine: 'chromium', available: false, detail: NO_BROWSER_MESSAGE });
-    probes.push({ engine: 'firefox', available: false, detail: NO_BROWSER_MESSAGE });
-    probes.push({ engine: 'webkit', available: false, detail: NO_BROWSER_MESSAGE });
+    // On a serverless host no engine can launch here — but when auto-dispatch
+    // is configured, Chromium captures are executed by the external worker, so
+    // the probe reports that posture instead of demanding a token that is set.
+    const external = workerDispatchInfo().configured;
+    probes.push({
+      engine: 'chromium',
+      available: false,
+      detail: external ? EXTERNAL_CAPTURE_MESSAGE : NO_BROWSER_MESSAGE,
+    });
+    probes.push({
+      engine: 'firefox',
+      available: false,
+      detail: external
+        ? 'Executed on the external worker only with a Playwright Firefox build — the GitHub Actions worker ships Chromium; see BROWSER-ENGINE.md §12'
+        : 'Requires a worker with the Playwright Firefox build — see BROWSER-ENGINE.md §12',
+    });
+    probes.push({
+      engine: 'webkit',
+      available: false,
+      detail: external
+        ? 'Executed on the external worker only with a Playwright WebKit build — the GitHub Actions worker ships Chromium; see BROWSER-ENGINE.md §12'
+        : 'Requires a worker with the Playwright WebKit build — see BROWSER-ENGINE.md §12',
+    });
     return probes;
   }
   try {
