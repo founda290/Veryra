@@ -220,9 +220,26 @@ export const BROWSER_PROFILES: BrowserProfile[] = [
 
 export const DEFAULT_SCAN_CONFIG = {
   mode: 'site' as const,
-  maxPages: 10,
-  maxDepth: 2,
-  devices: ['desktop-1440', 'mobile-390'],
+  maxPages: 40,
+  maxDepth: 6,
+  // Every preset: a full scan covers the whole responsive matrix by default.
+  // The plan's capture ceiling (or the operator's env override) is what bounds
+  // the task count, and reaching it is reported, never silent.
+  devices: [
+    'desktop-1920',
+    'desktop-1600',
+    'desktop-1440',
+    'desktop-1366',
+    'desktop-1280',
+    'tablet-1024',
+    'tablet-834',
+    'tablet-768',
+    'mobile-430',
+    'mobile-393',
+    'mobile-390',
+    'mobile-375',
+    'mobile-360',
+  ],
   engines: ['chromium' as BrowserEngine],
   captureTypes: ['full-page' as const, 'viewport' as const],
   excludePatterns: ['/admin', '/login', '/checkout', '/cart'],

@@ -1,7 +1,7 @@
 import type { NextResponse } from 'next/server';
 import { getStore, uid, nowIso } from '@/lib/store';
 import { enqueueJob } from '@/lib/queue';
-import { mergeConfig, MAX_CAPTURES_PER_SCAN } from '@/lib/scanner';
+import { mergeConfig, scanLimits } from '@/lib/scanner';
 import { getDevice, DEVICE_PRESETS } from '@/lib/devices';
 import { audit, badRequest, forbidden, json, notFound, readJson, requireUserOr401, serverError } from '@/lib/api';
 import type { BrowserEngine, CaptureTask, CaptureType, ScanConfig } from '@/lib/types';
@@ -57,9 +57,10 @@ export async function POST(request: Request, ctx: Ctx) {
     if (!captureTypes.length) return badRequest('Select at least one capture type (full-page or viewport).');
 
     const requested = devices.length * engines.length * captureTypes.length;
-    if (scan.progress.total + requested > MAX_CAPTURES_PER_SCAN) {
+    const limits = scanLimits();
+    if (limits.maxCaptures > 0 && scan.progress.total + requested > limits.maxCaptures) {
       return badRequest(
-        `That would exceed the per-scan capture limit (${MAX_CAPTURES_PER_SCAN}). This scan already has ${scan.progress.total} task(s); you requested ${requested}.`,
+        `That would exceed the per-scan capture limit (${limits.maxCaptures}). This scan already has ${scan.progress.total} task(s); you requested ${requested}.`,
       );
     }
 

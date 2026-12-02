@@ -79,7 +79,14 @@ export function ScanClient({
   projectId: string;
   projectName: string;
   devices: DevicePreset[];
-  limits: { maxPagesPerScan: number; maxCapturesPerScan: number; maxActiveScansPerUser: number; screenshotTtlHours: number };
+  limits: {
+    plan: string;
+    planName: string;
+    maxPagesPerScan: number;
+    maxCapturesPerScan: number;
+    maxActiveScansPerUser: number;
+    screenshotTtlHours: number;
+  };
   scans: ScanSummary[];
   activeScan: ScanSummary | null;
   pages: PageRow[];
@@ -90,9 +97,13 @@ export function ScanClient({
 
   const [url, setUrl] = useState('');
   const [mode, setMode] = useState<ScanConfig['mode']>('site');
-  const [maxPages, setMaxPages] = useState(10);
-  const [maxDepth, setMaxDepth] = useState(2);
-  const [selected, setSelected] = useState<string[]>(devices.filter((d) => d.id === 'desktop-1440' || d.id === 'mobile-390').map((d) => d.id));
+  // Full scan by default: every device preset, the maximum crawl depth and as
+  // many pages as the active plan allows. A ceiling of 0 means the plan is
+  // uncapped (self-hosted) and the form's default page budget is the form's
+  // own sensible 100 — the scanner never lies about what it will run.
+  const [maxPages, setMaxPages] = useState(limits.maxPagesPerScan > 0 ? Math.min(40, limits.maxPagesPerScan) : 100);
+  const [maxDepth, setMaxDepth] = useState(6);
+  const [selected, setSelected] = useState<string[]>(devices.map((d) => d.id));
   const [engines, setEngines] = useState<ScanConfig['engines']>(['chromium']);
   const [captureTypes, setCaptureTypes] = useState<ScanConfig['captureTypes']>(['full-page', 'viewport']);
   const [readiness, setReadiness] = useState<ScanConfig['readiness']>('load');
@@ -208,8 +219,9 @@ export function ScanClient({
   }, []);
 
   const estimatedTasks = useMemo(() => {
-    const pageCount = mode === 'single' ? 1 : Math.min(maxPages, limits.maxPagesPerScan);
-    return Math.min(pageCount * selected.length * engines.length * captureTypes.length, limits.maxCapturesPerScan);
+    const pageCount = mode === 'single' ? 1 : limits.maxPagesPerScan > 0 ? Math.min(maxPages, limits.maxPagesPerScan) : maxPages;
+    const estimate = pageCount * selected.length * engines.length * captureTypes.length;
+    return limits.maxCapturesPerScan > 0 ? Math.min(estimate, limits.maxCapturesPerScan) : estimate;
   }, [mode, maxPages, selected, engines, captureTypes, limits]);
 
   async function start(e: React.FormEvent) {
@@ -296,8 +308,11 @@ export function ScanClient({
           <span className="label">Scanner</span>
           <h1 className="text-[length:var(--text-2xl)] tracking-[-0.02em]">Scan a website</h1>
           <p className="max-w-2xl text-sm text-2">
-            {projectName} · discovery runs from sitemaps, robots.txt and internal links inside hard limits. Captures run in a real browser, queued as background
-            jobs.
+            {projectName} · the <span className="mono">{limits.planName}</span> plan is active
+            {limits.maxCapturesPerScan > 0
+              ? ` (caps: ${limits.maxPagesPerScan} pages, ${limits.maxCapturesPerScan} capture tasks)`
+              : ' (scan and capture ceilings are uncapped — your hardware is the limit)'}
+            . Discovery runs from sitemaps, robots.txt and internal links; captures run in a real browser, queued as background jobs.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -370,12 +385,12 @@ export function ScanClient({
           ) : null}
 
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Max pages" htmlFor="scan-pages" hint={`cap ${limits.maxPagesPerScan}`}>
+            <Field label="Max pages" htmlFor="scan-pages" hint={limits.maxPagesPerScan > 0 ? `cap ${limits.maxPagesPerScan}` : 'no cap'}>
               <Input
                 id="scan-pages"
                 type="number"
                 min={1}
-                max={limits.maxPagesPerScan}
+                {...(limits.maxPagesPerScan > 0 ? { max: limits.maxPagesPerScan } : {})}
                 value={maxPages}
                 onChange={(e) => setMaxPages(Number(e.target.value))}
               />
@@ -495,7 +510,7 @@ export function ScanClient({
           <div className="flex flex-col gap-2 border-t pt-3" style={{ borderColor: 'var(--color-border)' }}>
             <div className="flex flex-wrap items-center gap-1.5 mono text-[10px] text-muted">
               <IconLayers size={12} /> ≈ {estimatedTasks} capture task(s)
-              <span className="text-muted">(cap {limits.maxCapturesPerScan})</span>
+              <span className="text-muted">({limits.maxCapturesPerScan > 0 ? `cap ${limits.maxCapturesPerScan}` : 'uncapped'})</span>
             </div>
             <Button type="submit" variant="primary" size="lg" loading={busy} disabled={busy}>
               <IconScan size={16} /> Start scan

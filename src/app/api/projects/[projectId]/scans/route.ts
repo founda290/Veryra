@@ -1,5 +1,5 @@
 import { getStore } from '@/lib/store';
-import { startScan, mergeConfig, MAX_PAGES_PER_SCAN, MAX_CAPTURES_PER_SCAN, MAX_ACTIVE_SCANS_PER_USER } from '@/lib/scanner';
+import { startScan, mergeConfig, scanLimits } from '@/lib/scanner';
 import { audit, badRequest, json, notFound, readJson, requireUserOr401, serverError } from '@/lib/api';
 import type { ScanConfig } from '@/lib/types';
 
@@ -17,12 +17,14 @@ export async function GET(_request: Request, ctx: Ctx) {
     const project = await store.getProject(projectId, auth.user.id);
     if (!project) return notFound('Project');
     const scans = await store.listScans(projectId, auth.user.id);
+    const limits = scanLimits();
     return json({
       scans,
       limits: {
-        maxPagesPerScan: MAX_PAGES_PER_SCAN,
-        maxCapturesPerScan: MAX_CAPTURES_PER_SCAN,
-        maxActiveScansPerUser: MAX_ACTIVE_SCANS_PER_USER,
+        plan: limits.planId,
+        maxPagesPerScan: limits.maxPages,
+        maxCapturesPerScan: limits.maxCaptures,
+        maxActiveScansPerUser: limits.maxActiveScans,
       },
     });
   } catch (e) {

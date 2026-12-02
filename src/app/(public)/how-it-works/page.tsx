@@ -58,7 +58,6 @@ export default function HowItWorksPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Pipeline"
         title="How a URL becomes a design handoff"
         lede="Nine stages, each producing an inspectable artefact. Every stage names the module that implements it, so the claims can be checked against the code."
       />

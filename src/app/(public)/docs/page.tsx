@@ -28,7 +28,6 @@ export default async function DocsIndexPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Documentation"
         title="The engineering record, not a brochure"
         lede="Veyra ships with its own documents: architecture, database schema and RLS, the browser capture pipeline, AI orchestration and its failure modes, the API contract, testing strategy, scaling notes, deployment runbook, security policy and the design system."
         actions={

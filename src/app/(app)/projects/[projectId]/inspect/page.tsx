@@ -4,7 +4,7 @@ import { getSessionUser } from '@/lib/auth';
 import { getStore } from '@/lib/store';
 import { InspectWorkspace } from '@/components/InspectWorkspace';
 import { DEVICE_PRESETS } from '@/lib/devices';
-import { TEMP_TTL_HOURS } from '@/lib/scanner';
+import { screenshotTtlHours } from '@/lib/scanner';
 
 export const metadata: Metadata = { title: 'Inspect' };
 export const dynamic = 'force-dynamic';
@@ -48,7 +48,7 @@ export default async function InspectPage({
       projectId={projectId}
       projectName={project.name}
       devices={DEVICE_PRESETS}
-      ttlHours={TEMP_TTL_HOURS}
+      ttlHours={screenshotTtlHours()}
       scans={scans}
       activeScanId={scan?.id ?? null}
       pages={pages}

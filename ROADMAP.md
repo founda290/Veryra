@@ -163,6 +163,7 @@ In the order that unblocks the most:
 6. **Firefox and WebKit** via the Playwright worker image, following BROWSER-ENGINE.md §12, with a cross-engine smoke comparison.
 7. ~~**Per-user AI budget gate**~~ **Done** — `runAi` refuses with `daily token budget exhausted` (reason surfaced as `ai-unavailable` + detail) when the owner's `usage_events` tokens today reach `AI_DAILY_TOKEN_BUDGET` (default 500,000, 0 disables); opt-in response caching for audit narratives (`cache: true`, hash-keyed by prompts + image bytes + sampling, TTL and size bounded, hits disclosed via `cached: true` and record no usage) — `tests/ai.test.ts`.
 8. ~~**Stale-`processing` job reaper**~~ **Done** — `reapStaleJobs()` re-queues jobs stuck in `processing` past `JOB_STALE_MS` (default 15 min), dead-letters them when the attempt budget is exhausted, runs in worker maintenance and on `POST /api/admin/maintenance` — `tests/queue.test.ts`.
+9. ~~**Plan profiles**~~ **Done** — `src/lib/plans.ts` resolves a deployment's quota posture (`VEYRA_PLAN` env > auth-mode default): `self-hosted` (uncapped, the single-operator default), `managed` (bounded free tier), `team` (resolves to managed). Scanner caps, TTLs and the AI budget read the plan with per-variable env overrides; the active plan is reported by `/api/meta`, `/api/usage` and the settings pages. Full device matrix (13 presets) is the default scan configuration — `tests/plans.test.ts`.
 
 ---
 

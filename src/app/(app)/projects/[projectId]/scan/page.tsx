@@ -4,7 +4,7 @@ import { getSessionUser } from '@/lib/auth';
 import { getStore } from '@/lib/store';
 import { ScanClient } from '@/components/ScanClient';
 import { DEVICE_PRESETS } from '@/lib/devices';
-import { MAX_PAGES_PER_SCAN, MAX_CAPTURES_PER_SCAN, MAX_ACTIVE_SCANS_PER_USER, TEMP_TTL_HOURS } from '@/lib/scanner';
+import { scanLimits } from '@/lib/scanner';
 
 export const metadata: Metadata = { title: 'Scan' };
 export const dynamic = 'force-dynamic';
@@ -18,6 +18,7 @@ export default async function ScanPage({ params, searchParams }: { params: Promi
   const project = await store.getProject(projectId, user.id);
   if (!project) notFound();
 
+  const limits = scanLimits();
   const scans = await store.listScans(projectId, user.id);
   const active = scans.find((s) => s.id === scanId) || scans[0] || null;
   const pages = active ? await store.listPages(active.id) : [];
@@ -29,10 +30,12 @@ export default async function ScanPage({ params, searchParams }: { params: Promi
       projectName={project.name}
       devices={DEVICE_PRESETS}
       limits={{
-        maxPagesPerScan: MAX_PAGES_PER_SCAN,
-        maxCapturesPerScan: MAX_CAPTURES_PER_SCAN,
-        maxActiveScansPerUser: MAX_ACTIVE_SCANS_PER_USER,
-        screenshotTtlHours: TEMP_TTL_HOURS,
+        plan: limits.planId,
+        planName: limits.planName,
+        maxPagesPerScan: limits.maxPages,
+        maxCapturesPerScan: limits.maxCaptures,
+        maxActiveScansPerUser: limits.maxActiveScans,
+        screenshotTtlHours: limits.screenshotTtlHours,
       }}
       scans={scans.map((s) => ({
         id: s.id,

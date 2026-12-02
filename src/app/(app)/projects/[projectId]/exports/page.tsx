@@ -3,7 +3,7 @@ import { notFound, redirect } from 'next/navigation';
 import { getSessionUser } from '@/lib/auth';
 import { getStore } from '@/lib/store';
 import { ExportsClient } from '@/components/ExportsClient';
-import { EXPORT_TTL_HOURS } from '@/lib/exports';
+import { exportTtlHours } from '@/lib/exports';
 import { SUPPORTED_FORMATS } from '@/lib/image';
 
 export const metadata: Metadata = { title: 'Exports' };
@@ -38,7 +38,7 @@ export default async function ExportsPage({
       projectId={projectId}
       projectName={project.name}
       projectDescription={project.description}
-      ttlHours={EXPORT_TTL_HOURS}
+      ttlHours={exportTtlHours()}
       imageFormats={SUPPORTED_FORMATS}
       scans={scans.map((s) => ({ id: s.id, sourceUrl: s.sourceUrl, status: s.status, createdAt: s.createdAt }))}
       pages={pages.map((p) => ({ id: p.id, url: p.url, status: p.status, title: p.title }))}

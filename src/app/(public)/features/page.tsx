@@ -15,7 +15,6 @@ export default function FeaturesPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Capabilities"
         title="A complete inspection and redesign pipeline"
         lede="Each module below is implemented and wired end to end. Where a capability depends on infrastructure you have not deployed yet, that dependency is stated instead of hidden."
       />

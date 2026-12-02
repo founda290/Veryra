@@ -3,7 +3,7 @@ import { getObject, deleteObject, putObject, checksum } from '@/lib/storage';
 import { convert, inspectImage, SUPPORTED_FORMATS, type ImageFormat } from '@/lib/image';
 import { audit, badRequest, forbidden, json, notFound, readJson, requireUserOr401, serverError } from '@/lib/api';
 import { enqueueJob } from '@/lib/queue';
-import { TEMP_TTL_HOURS } from '@/lib/scanner';
+import { screenshotTtlHours } from '@/lib/scanner';
 import { logger } from '@/lib/logger';
 
 export const runtime = 'nodejs';
@@ -95,7 +95,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
       updated.saved = Boolean(parsed.body.saved);
       // Saving is explicit user consent to persist; un-saving restores the TTL.
       updated.temporary = !updated.saved;
-      updated.expiresAt = updated.saved ? null : new Date(Date.now() + TEMP_TTL_HOURS * 3600_000).toISOString();
+      updated.expiresAt = updated.saved ? null : new Date(Date.now() + screenshotTtlHours() * 3600_000).toISOString();
     }
     await store.updateScreenshot(updated);
     await audit(auth.user, updated.saved ? 'screenshot.save' : 'screenshot.update', 'screenshot', updated.id, {
@@ -175,7 +175,7 @@ export async function POST(request: Request, ctx: Ctx) {
         createdAt: nowIso(),
         temporary: true,
         saved: false,
-        expiresAt: new Date(Date.now() + TEMP_TTL_HOURS * 3600_000).toISOString(),
+        expiresAt: new Date(Date.now() + screenshotTtlHours() * 3600_000).toISOString(),
         url: '',
         metadata: { ...(shot.metadata || {}), convertedFrom: shot.id, format, bytes: out.length },
       });

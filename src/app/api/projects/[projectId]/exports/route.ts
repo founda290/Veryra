@@ -1,5 +1,5 @@
 import { getStore } from '@/lib/store';
-import { createExport, EXPORT_TTL_HOURS, type ExportOptions } from '@/lib/exports';
+import { createExport, exportTtlHours, type ExportOptions } from '@/lib/exports';
 import { audit, badRequest, json, notFound, readJson, requireUserOr401, serverError } from '@/lib/api';
 import { SUPPORTED_FORMATS } from '@/lib/image';
 import type { ExportType } from '@/lib/types';
@@ -21,7 +21,7 @@ export async function GET(_request: Request, ctx: Ctx) {
     const project = await store.getProject(projectId, auth.user.id);
     if (!project) return notFound('Project');
     const exports_ = await store.listExports(projectId);
-    return json({ exports: exports_, supportedTypes: TYPES, agents: AGENTS, ttlHours: EXPORT_TTL_HOURS });
+    return json({ exports: exports_, supportedTypes: TYPES, agents: AGENTS, ttlHours: exportTtlHours() });
   } catch (e) {
     return serverError(e, 'list exports');
   }

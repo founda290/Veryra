@@ -1,12 +1,11 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 
-export function PageHeader({ eyebrow, title, lede, actions }: { eyebrow: string; title: string; lede: string; actions?: ReactNode }) {
+export function PageHeader({ title, lede, actions }: { title: string; lede: string; actions?: ReactNode }) {
   return (
     <header className="relative overflow-hidden border-b" style={{ borderColor: 'var(--color-border)' }}>
       <div className="grid-lines pointer-events-none absolute inset-0 opacity-25" aria-hidden />
       <div className="relative mx-auto flex w-full max-w-[1200px] flex-col gap-4 px-4 py-14 lg:py-16">
-        <span className="label">{eyebrow}</span>
         <h1 className="max-w-3xl text-[length:var(--text-3xl)] font-semibold tracking-[-0.03em]">{title}</h1>
         <p className="max-w-2xl text-lg text-2">{lede}</p>
         {actions ? <div className="mt-2 flex flex-wrap gap-2.5">{actions}</div> : null}
