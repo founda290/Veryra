@@ -134,7 +134,7 @@ Done:
 - Postgres schema: 20 tables, RLS with `using` **and** `with check` on every table, check constraints mirroring the code's unions, 20+ indexes matched to real query shapes, `set_updated_at()` trigger, `purge_expired_screenshots()`.
 - Idempotent migration runner with two paths (Management API, `psql`), a `schema_migrations` ledger, `--status`/`--file`/`--force`, and a clear refusal when no target is configured.
 - Auth: Supabase-first via `@supabase/ssr` (sign-in, sign-up, verification callback with same-origin-only redirects, request-proxy session refresh) and a local HMAC-cookie mode refused in production unless explicitly enabled.
-- Docker: web image (standalone output, real Chromium libraries, non-root, tini, healthcheck) and worker image; `docker-compose.yml` with Postgres, Redis, web and worker plus memory caps.
+- ~~Docker~~ **Removed by product decision**: no container images are maintained; the worker runs as plain Node anywhere Node 20+ and Chromium's libraries exist (DEPLOYMENT.md §4: the GitHub-Actions worker workflow or a systemd VM).
 - CI: quality (lint, types, audit) → tests + build → **real-Chromium browser job** that boots the app and runs the smoke test → container image builds with a readiness check.
 - Observability: `/api/health` with per-dependency timings, `/api/ready`, `x-request-id`, audit-log rows for every mutation, structured logs.
 - End-to-end smoke script that reports PASS/FAIL/SKIP with reasons and exits non-zero on failure.
@@ -146,7 +146,7 @@ Not done:
 - ✅ **Object storage attached** — private Supabase Storage bucket `veyra-artefacts`; `storage.ts` selects it when `SUPABASE_STORAGE_BUCKET` is set, so artefacts are durable and shared across instances instead of per-instance `/tmp`. `/api/health` runs a write→read→verify→delete probe; verified live.
 - ✅ **CI runs green** — all five jobs, including the real-Chromium e2e capture pipeline on a free GitHub-hosted runner. The workflow had never parsed before; fixing it exposed and fixed four CI bugs and one real capture bug (extraction scripts never invoked).
 - ⚠️ **Web tier deployed** — https://veyra-theta-gray.vercel.app (Vercel project `veyra`, production, from `main`). Data and artefacts are durable; **no browser can run on a serverless host**, so captures need a worker beside it.
-- ⚠️ **No hosted worker yet** — the free, no-Docker path (a GitHub-Actions worker on this public repo) is the recommended next step; it is not running on a schedule.
+- ⚠️ **No hosted worker yet** — the free, no-Docker path is now wired (`.github/workflows/worker.yml`, dispatch-triggered, bounded by `WORKER_MAX_RUNTIME_MS`), but it has not been executed against the live database; the `SESSION_SECRET` secret plus a dispatch run are the remaining steps.
 - ⚠️ Redis/BullMQ integration is configuration-ready; the durable-queue path currently exercised is the in-process one plus the `jobs` table.
 
 ---
@@ -156,12 +156,13 @@ Not done:
 In the order that unblocks the most:
 
 1. ~~**Attach a database and migrate.**~~ **Done for Postgres/Supabase** — project created, both migrations applied and verified, deployment reporting `backend=postgres`, and `tests/store-postgres.it.test.ts` added as the adapter's live conformance suite. What remains: run that suite in CI by adding the two repository secrets (`NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`), and exercise an authenticated write against the deployment. A `DATABASE_URL`/`psql` path exists in `scripts/migrate.ts` for non-Supabase Postgres but has not been exercised.
-2. **Deploy the worker, then the web tier.** `Dockerfile.worker` to a container host with a volume; web to Vercel. Then `npm run smoke -- --base <url>` as the acceptance gate.
+2. **Run the worker, then verify the web tier.** Add the `SESSION_SECRET` repository secret and `gh workflow run worker.yml` — or a small VM with the systemd unit (DEPLOYMENT.md §4.2). Then `npm run smoke -- --base <url>` as the acceptance gate.
 3. **Configure one AI provider** and re-run the smoke test to exercise the model path end to end; capture the disclosure strings in a test fixture.
 4. **Redis-backed queue and rate limits.** Replace the in-process window counters with shared ones, and add a stale-`processing` job reaper (SCALING.md §9, §14).
 5. ~~**Supabase Storage adapter**~~ **Done** — `storage.ts` selects a private Supabase Storage bucket (`veyra-artefacts`) when `SUPABASE_STORAGE_BUCKET` is set: the same five functions, plus recursive batched prefix delete, a write→read→verify probe on `/api/health`, and the live suite `tests/storage-remote.it.test.ts`. Artefacts are now durable and shared across instances; `host.ephemeralArtefacts` is `false` when the bucket is configured.
 6. **Firefox and WebKit** via the Playwright worker image, following BROWSER-ENGINE.md §12, with a cross-engine smoke comparison.
-7. **Per-user AI budget gate** in `runAi` reading `usage_events`, plus response caching for audit narratives.
+7. ~~**Per-user AI budget gate**~~ **Done** — `runAi` refuses with `daily token budget exhausted` (reason surfaced as `ai-unavailable` + detail) when the owner's `usage_events` tokens today reach `AI_DAILY_TOKEN_BUDGET` (default 500,000, 0 disables); opt-in response caching for audit narratives (`cache: true`, hash-keyed by prompts + image bytes + sampling, TTL and size bounded, hits disclosed via `cached: true` and record no usage) — `tests/ai.test.ts`.
+8. ~~**Stale-`processing` job reaper**~~ **Done** — `reapStaleJobs()` re-queues jobs stuck in `processing` past `JOB_STALE_MS` (default 15 min), dead-letters them when the attempt budget is exhausted, runs in worker maintenance and on `POST /api/admin/maintenance` — `tests/queue.test.ts`.
 
 ---
 

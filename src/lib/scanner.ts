@@ -776,6 +776,9 @@ export async function analysePage(job: {
       ownerId: job.ownerId,
       projectId: job.projectId,
       maxTokens: 700,
+      // The narrative is a pure function of the measured profile, the
+      // findings and the capture, so an identical re-audit reuses the answer.
+      cache: true,
     });
     summary = `${summary}\n\nAI narrative (${res.providerId}/${res.model}): ${res.text.trim()}`;
     aiModel = `${res.providerId}/${res.model}`;

@@ -22,6 +22,10 @@ const CONCURRENCY = Number(optionalEnv('WORKER_CONCURRENCY', '2'));
 const POLL_MS = Number(optionalEnv('WORKER_POLL_MS', '1500'));
 const BATCH = Number(optionalEnv('WORKER_BATCH_SIZE', String(CONCURRENCY * 2)));
 const MAINTENANCE_EVERY_MS = Number(optionalEnv('MAINTENANCE_INTERVAL_MS', String(30 * 60 * 1000)));
+// When set, the worker exits gracefully once the runtime budget is spent. Used
+// by scheduled one-shot environments (GitHub Actions) that must terminate
+// without a supervisor; unset means run until signalled, as before.
+const MAX_RUNTIME_MS = Number(optionalEnv('WORKER_MAX_RUNTIME_MS', '0'));
 
 let stopping = false;
 let running = 0;
@@ -39,7 +43,7 @@ async function main() {
   const { executeJob } = await import('../src/lib/scanner');
   const { probeEngines, closeBrowser } = await import('../src/lib/browser');
   const { purgeTemporaryAssets } = await import('../src/lib/scanner');
-  const { queueStats } = await import('../src/lib/queue');
+  const { queueStats, reapStaleJobs } = await import('../src/lib/queue');
   const { logger } = await import('../src/lib/logger');
   void logger;
 
@@ -122,6 +126,8 @@ async function main() {
         lastMaintenance = Date.now();
         const purged = await purgeTemporaryAssets();
         if (purged.removed) log('info', 'retention purge complete', { removed: purged.removed });
+        const reaped = await reapStaleJobs();
+        if (reaped.reclaimed) log('warn', 'stale processing jobs re-queued', { reclaimed: reaped.reclaimed });
       }
     } catch (e) {
       log('error', 'worker tick failed', { error: e instanceof Error ? e.message : String(e) });
@@ -130,6 +136,15 @@ async function main() {
 
   const interval = setInterval(() => void tick(), POLL_MS);
   void tick();
+
+  let stopTimer: NodeJS.Timeout | null = null;
+  if (MAX_RUNTIME_MS > 0) {
+    stopTimer = setTimeout(() => {
+      log('info', 'runtime budget spent; draining', { maxRuntimeMs: MAX_RUNTIME_MS });
+      void shutdown('WORKER_MAX_RUNTIME_MS');
+    }, MAX_RUNTIME_MS);
+    stopTimer.unref?.();
+  }
 
   const heartbeat = setInterval(() => {
     const q = queueStats();
@@ -147,6 +162,7 @@ async function main() {
     log('info', 'shutdown requested', { signal, inFlight: running });
     clearInterval(interval);
     clearInterval(heartbeat);
+    if (stopTimer) clearTimeout(stopTimer);
     const deadline = Date.now() + 30_000;
     while (running > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 500));
     if (running > 0) log('warn', 'shutdown with jobs still in flight', { running });

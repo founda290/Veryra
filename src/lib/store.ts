@@ -109,6 +109,8 @@ export interface Store {
   // usage / exports / assets / logs / jobs
   addUsage(u: UsageEvent): Promise<void>;
   listUsage(ownerId: string): Promise<UsageEvent[]>;
+  sumUsageUnits(ownerId: string, sinceIso: string): Promise<number>;
+  listStaleProcessingJobs(cutoffIso: string, limit: number): Promise<JobRecord[]>;
   addExport(e: ExportRecord): Promise<ExportRecord>;
   getExport(id: string): Promise<ExportRecord | null>;
   listExports(projectId: string): Promise<ExportRecord[]>;
@@ -479,6 +481,24 @@ function postgresStore(): Store {
     },
     async listUsage(ownerId) {
       return select<UsageEvent>('usage', { ownerId }, { order: 'createdAt', limit: 500 });
+    },
+    async sumUsageUnits(ownerId, sinceIso) {
+      // Summed in the application rather than an RPC so the policy stays in one
+      // place; usage_events is indexed for this owner+time shape.
+      const rows = await select<UsageEvent>('usage', { ownerId }, { order: 'createdAt', limit: 5000 });
+      return rows.filter((r) => r.createdAt >= sinceIso).reduce((sum, r) => sum + (r.units || 0), 0);
+    },
+    async listStaleProcessingJobs(cutoffIso, limit) {
+      const client = await pgClient();
+      const { data, error } = await client
+        .from('jobs')
+        .select('*')
+        .eq('status', 'processing')
+        .lt('updatedAt', cutoffIso)
+        .order('updatedAt', { ascending: true })
+        .limit(limit);
+      if (error) throw new Error(`jobs stale select failed: ${error.message}`);
+      return ((data || []) as Row[]).map((r) => fromRow<JobRecord>(TABLES.jobs, r));
     },
     async addExport(e) {
       return insert('exports', e);
@@ -986,6 +1006,17 @@ function fileStore(): Store {
       return db.jobs
         .filter((j) => j.status === 'queued')
         .sort((a, b) => a.priority - b.priority)
+        .slice(0, limit);
+    },
+    async sumUsageUnits(ownerId, sinceIso) {
+      const db = await loadLocal();
+      return db.usage.filter((u) => u.ownerId === ownerId && u.createdAt >= sinceIso).reduce((sum, u) => sum + (u.units || 0), 0);
+    },
+    async listStaleProcessingJobs(cutoffIso, limit) {
+      const db = await loadLocal();
+      return db.jobs
+        .filter((j) => j.status === 'processing' && j.updatedAt < cutoffIso)
+        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
         .slice(0, limit);
     },
   };

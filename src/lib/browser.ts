@@ -1,5 +1,6 @@
 // Browser engine: real Chromium capture via puppeteer-core + @sparticuz/chromium.
-// Firefox/WebKit are served by the Playwright worker image (Docker) — this module
+// Firefox/WebKit are served by a Playwright worker environment (a separate
+// worker deployment, see BROWSER-ENGINE.md §12) — this module
 // probes availability honestly and never claims an engine it cannot launch.
 import type { DevicePreset } from './devices';
 import type { BrowserEngine } from './types';
@@ -51,9 +52,17 @@ export async function probeEngines(): Promise<EngineProbe[]> {
   } catch (e) {
     probes.push({ engine: 'chromium', available: false, detail: e instanceof Error ? e.message : 'Chromium unavailable' });
   }
-  // Firefox/WebKit require Playwright browser builds (Docker worker image).
-  probes.push({ engine: 'firefox', available: false, detail: 'Requires Playwright Firefox build — see BROWSER-ENGINE.md (Docker worker)' });
-  probes.push({ engine: 'webkit', available: false, detail: 'Requires Playwright WebKit build — see BROWSER-ENGINE.md (Docker worker)' });
+  // Firefox/WebKit require Playwright browser builds in the worker environment.
+  probes.push({
+    engine: 'firefox',
+    available: false,
+    detail: 'Requires a worker with the Playwright Firefox build — see BROWSER-ENGINE.md §12',
+  });
+  probes.push({
+    engine: 'webkit',
+    available: false,
+    detail: 'Requires a worker with the Playwright WebKit build — see BROWSER-ENGINE.md §12',
+  });
   return probes;
 }
 
@@ -202,7 +211,7 @@ export async function capturePage(opts: {
 }): Promise<CaptureResult> {
   if (opts.engine !== 'chromium') {
     throw new Error(
-      `Engine "${opts.engine}" is not available in this worker. Chromium is available; Firefox/WebKit require the Playwright Docker worker (see BROWSER-ENGINE.md).`,
+      `Engine "${opts.engine}" is not available in this worker. Chromium is available; Firefox/WebKit require a worker with the Playwright builds installed (see BROWSER-ENGINE.md §12).`,
     );
   }
   const browser = (await getBrowser()) as {

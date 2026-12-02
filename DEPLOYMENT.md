@@ -5,7 +5,7 @@ How to take Veyra from a checkout to a running service, what to verify at each s
 - [1. Environments](#1-environments)
 - [2. Prerequisites](#2-prerequisites)
 - [3. Local production build](#3-local-production-build)
-- [4. Docker](#4-docker)
+- [4. The browser worker without Docker](#4-the-browser-worker-without-docker)
 - [5. Vercel + Supabase + worker](#5-vercel--supabase--worker)
 - [6. Environment reference](#6-environment-reference)
 - [7. Database migration](#7-database-migration)
@@ -42,7 +42,6 @@ Rules that differ by environment and are enforced in code:
 | -------------------------- | ------------------------------------------ | ------------------------ |
 | Node.js                    | ≥ 20 (22 used in development)              | `node -v`                |
 | npm                        | ≥ 10                                       | `npm -v`                 |
-| Docker                     | any recent, for the container path         | `docker version`         |
 | `psql`                     | only for the `DATABASE_URL` migration path | `psql --version`         |
 | Chromium runtime libraries | only on bare-metal Linux hosts             | see BROWSER-ENGINE.md §9 |
 
@@ -64,54 +63,58 @@ npm run build
 npm start                          # http://localhost:3000
 ```
 
-For a self-contained server bundle (what the Docker image uses):
+For a self-contained server bundle:
 
 ```bash
 VEYRA_OUTPUT_STANDALONE=1 npm run build
 node .next/standalone/server.js
 ```
 
-Standalone output does **not** copy `.next/static`, `*.md` or `supabase/` — the Dockerfile copies them explicitly, and you must too if you assemble your own image. The markdown files are read at request time by `/docs`, so a build without them renders the honest "not written yet" page.
+Standalone output does **not** copy `.next/static`, `*.md` or `supabase/` — copy them beside `server.js` yourself when you ship the bundle somewhere else. The markdown files are read at request time by `/docs`, so a build without them renders the honest "not written yet" page.
 
 ---
 
-## 4. Docker
+## 4. The browser worker without Docker
 
-Two images, because the web tier and the browser tier scale differently:
+There are no container images in this repository any more. The worker is plain Node — `npm run worker` — so it runs anywhere Node 20+ and Chromium's runtime libraries exist. Two supported shapes:
 
-```bash
-docker build -t veyra-web .
-docker build -f Dockerfile.worker -t veyra-worker .
-```
+### 4.1 GitHub Actions worker (free, no infrastructure)
 
-Full local stack (Postgres + Redis + web + worker):
+`.github/workflows/worker.yml` drains the capture queue on a GitHub-hosted runner: checkout → `npm ci` → Chromium runtime libraries → `npm run probe` (Chromium must launch) → `npm run worker` with `WORKER_MAX_RUNTIME_MS` so the run always terminates gracefully. Trigger it on demand with `gh workflow run worker.yml`; a commented-out `cron` block is there for when queue volume justifies the minutes. It needs the repository secrets `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET` and `SESSION_SECRET`, and it fails honestly with a `Missing secret` error when they are absent. `concurrency: veyra-worker` prevents overlapping drains.
 
-```bash
-cp .env.example .env
-# set at minimum: SESSION_SECRET, POSTGRES_PASSWORD
-docker compose up --build -d
-npm run db:migrate -- --status       # confirm the schema is applied
-curl -fsS localhost:3000/api/ready
-```
-
-Image properties worth knowing:
-
-- Base `node:22-bookworm-slim`, multi-stage, `npm ci` in a deps stage.
-- Real Chromium libraries installed (`libnss3`, `libnspr4`, `libatk*`, `libcups2`, `libdrm2`, `libgbm1`, `libasound2`, …) plus `fonts-liberation`/`fonts-dejavu-core` so text metrics are correct. **Never substitute stub libraries** — a browser that launches without working NSS has no functioning TLS and every HTTPS capture fails (BROWSER-ENGINE.md §9).
-- Non-root user `veyra` (uid 1001), `tini` as PID 1 for correct signal handling.
-- `/app/.data` is a volume; `VEYRA_STORAGE_DIR` and `VEYRA_DATA_FILE` point into it.
-- Web image has a `HEALTHCHECK` against `/api/ready`.
-- Worker image runs `npx tsx workers/browser-worker.ts` — the same TypeScript the dev server runs, no separate build artefact to drift.
-- Compose caps the worker at 2 GB with `WORKER_CONCURRENCY=2` (SCALING.md §4 for the sizing rule).
-
-Registry push (example):
+### 4.2 Always-on worker on any VM
 
 ```bash
-docker tag veyra-web:latest ghcr.io/<org>/veyra-web:<sha>
-docker push ghcr.io/<org>/veyra-web:<sha>
+# on the VM (Debian/Ubuntu), once:
+sudo apt-get install -y libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
+  libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
+  libgbm1 libpango-1.0-0 libcairo2 libasound2 libatspi2.0-0 fonts-liberation
+git clone https://github.com/founda290/Veryra.git /opt/veyra && cd /opt/veyra
+npm ci
+cp .env.example .env.local   # same Supabase env as the web tier, plus WORKER_CONCURRENCY
+npm run probe                # must print chromium: available
 ```
 
----
+```ini
+# /etc/systemd/system/veyra-worker.service
+[Unit]
+Description=Veyra browser worker
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/veyra
+EnvironmentFile=/opt/veyra/.env.local
+ExecStart=/usr/bin/npm run worker
+Restart=always
+RestartSec=5
+MemoryMax=2G
+User=veyra
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`systemctl enable --now veyra-worker`; logs are JSON lines in `journalctl -u veyra-worker`. `MemoryMax=2G` with `WORKER_CONCURRENCY=2` follows the sizing rule in SCALING.md §4. On this shape the job state lives in Postgres and object bytes in Supabase Storage, so the worker's own disk needs nothing durable; a container host (Fly, Render, ECS) works the same way if you supply your own image built from this repo.
 
 ## 5. Vercel + Supabase + worker
 
@@ -162,42 +165,15 @@ To sign in on a deployment that has no Supabase Auth yet, also set `VEYRA_ALLOW_
 
 If you deploy the web tier to Vercel _without_ a worker, discovery still runs (it is plain HTTP) but every capture task fails immediately with the no-browser reason, and the scan finishes `failed` with that in `errorSummary` and `notes`. Nothing is queued forever and nothing pretends to have captured. The supported combinations are:
 
-| Web                       | Worker                                                 | Verdict                                                                                       |
-| ------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| Vercel                    | Free GitHub-Actions runner, or a Fly/ECS/VPS container | Recommended — data and object storage are both remote now; only the browser worker is missing |
-| Single container (Docker) | same container (in-process queue)                      | Recommended today: writable disk, real browser, one system of record                          |
-| Vercel                    | none                                                   | UI/API demo only: scans fail fast with the reason, data is ephemeral                          |
+| Web                   | Worker                                                 | Verdict                                                                                       |
+| --------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| Vercel                | Free GitHub-Actions runner, or a Fly/ECS/VPS container | Recommended — data and object storage are both remote now; only the browser worker is missing |
+| Self-hosted VM (Node) | same VM (`npm run worker`, or in-process)              | Recommended today: writable disk, real browser, one system of record                          |
+| Vercel                | none                                                   | UI/API demo only: scans fail fast with the reason, data is ephemeral                          |
 
-### 5.3 Worker deployment (Fly.io example)
+### 5.3 Worker deployment
 
-```toml
-# fly.toml
-app = "veyra-worker"
-primary_region = "ams"
-
-[build]
-  dockerfile = "Dockerfile.worker"
-
-[[mounts]]
-  source = "veyra_data"
-  destination = "/app/.data"
-
-[env]
-  NODE_ENV = "production"
-  WORKER_CONCURRENCY = "2"
-  VEYRA_LOG_LEVEL = "info"
-
-[[services]]
-  internal_port = 0            # no HTTP surface
-```
-
-```bash
-fly launch --no-deploy --copy-config
-fly volumes create veyra_data --size 10 --region ams
-fly secrets set DATABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... SESSION_SECRET=... REDIS_URL=...
-fly deploy
-fly logs    # expect: "worker starting", then "engine available" for chromium
-```
+See §4: the GitHub-Actions workflow for the free path, or a small VM with the systemd unit. For a container host, build your own image from this repository (Node 22, `npm ci`, Chromium runtime libraries) and run `npm run worker` — the worker expects no HTTP surface and no writable volume beyond scratch space when Postgres and the storage bucket are configured.
 
 ---
 
@@ -211,12 +187,12 @@ Full template with comments: [`.env.example`](.env.example). Grouped summary:
 | Auth        | `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SESSION_SECRET`                                                                                                                                     | Yes (Supabase) / `SESSION_SECRET` yes if local mode is enabled |
 | Local mode  | `LOCAL_USER_EMAIL`, `LOCAL_USER_PASSWORD`, `VEYRA_ALLOW_LOCAL_AUTH`                                                                                                                   | Only if you deliberately run single-identity                   |
 | Admin       | `VEYRA_ADMIN_EMAILS`, `VEYRA_MAINTENANCE_TOKEN`                                                                                                                                       | Recommended (retention endpoint)                               |
-| AI          | `VEYRA_AI_PROVIDERS` or `OPENAI_COMPATIBLE_{BASE_URL,API_KEY,MODEL}`, `VEYRA_AI_MODEL_*`, `VEYRA_AI_TIMEOUT_MS`, `AI_BREAKER_*`                                                       | No — product works without                                     |
-| Queue       | `REDIS_URL`, `WORKER_CONCURRENCY`, `WORKER_POLL_MS`, `WORKER_BATCH_SIZE`, `MAINTENANCE_INTERVAL_MS`                                                                                   | `REDIS_URL` recommended for multi-replica                      |
+| AI          | `VEYRA_AI_PROVIDERS` or `OPENAI_COMPATIBLE_{BASE_URL,API_KEY,MODEL}`, `VEYRA_AI_MODEL_*`, `VEYRA_AI_TIMEOUT_MS`, `AI_BREAKER_*`, `AI_DAILY_TOKEN_BUDGET`, `AI_CACHE_*`                | No — product works without                                     |
+| Queue       | `REDIS_URL`, `WORKER_CONCURRENCY`, `WORKER_POLL_MS`, `WORKER_BATCH_SIZE`, `MAINTENANCE_INTERVAL_MS`, `JOB_STALE_MS`, `WORKER_MAX_RUNTIME_MS`                                          | `REDIS_URL` recommended for multi-replica                      |
 | Browser     | `BROWSER_TIMEOUT_MS`, `CHROMIUM_PATH`, `HEALTH_PROBE_BROWSER`, `VEYRA_ALLOW_LOCALHOST`                                                                                                | `VEYRA_ALLOW_LOCALHOST` must be **unset**                      |
 | Limits      | `MAX_PAGES_PER_SCAN`, `MAX_CAPTURES_PER_SCAN`, `MAX_ACTIVE_SCANS_PER_USER`, `SCREENSHOT_TTL_HOURS`, `EXPORT_TTL_HOURS`, `MAX_REQUEST_BYTES`, `MAX_IMAGE_BYTES`, `MAX_IMAGE_DIMENSION` | Defaults are production-sane                                   |
-| Storage     | `VEYRA_STORAGE_DIR`, `VEYRA_DATA_FILE`                                                                                                                                                | Set to a durable volume in containers                          |
-| Build       | `VEYRA_OUTPUT_STANDALONE`                                                                                                                                                             | `1` for container images                                       |
+| Storage     | `VEYRA_STORAGE_DIR`, `VEYRA_DATA_FILE`                                                                                                                                                | Durable only where the bucket is not configured                |
+| Build       | `VEYRA_OUTPUT_STANDALONE`                                                                                                                                                             | `1` for self-contained bundles                                 |
 
 > **`NEXT_PUBLIC_SUPABASE_URL` must be present at build time _and_ at runtime**, for two different reasons. It is inlined into the **client bundle** during `next build` (Next's `NEXT_PUBLIC_` rule), so a deployment that gains it only at runtime has a browser that does not know which host to call. It also drives **`connect-src`**, which is now built in two places: per request in `src/proxy.ts` for documents (runtime environment) and at build time in `next.config.mjs` for `/api/*` (frozen into `.next/routes-manifest.json`). Vercel's Supabase integration injects the variable into both environments; a hand-configured deployment must set both or sign-in breaks in one of the two ways. `npm run ui-audit` asserts the served header against `/api/auth/session`'s reported mode, so neither can pass unnoticed (SECURITY.md §9).
 
@@ -286,15 +262,14 @@ Rotation: `SESSION_SECRET` rotation invalidates local-mode sessions (users re-au
 | Job        | Steps                                                                                                                                                                                                                                  | Gate                        |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
 | `quality`  | `npm ci` → prettier check (advisory) → `eslint .` → `tsc --noEmit` → `npm audit --audit-level=high`                                                                                                                                    | lint, types and audit block |
-| `test`     | `npm test` (227 unit/integration tests) → `npm run build`                                                                                                                                                                              | blocks                      |
+| `test`     | `npm test` (236 unit/integration tests) → `npm run build`                                                                                                                                                                              | blocks                      |
 | `postgres` | live Postgres adapter suite (`tests/store-postgres.it.test.ts`) against the real project — **self-skips with a notice** unless the `NEXT_PUBLIC_SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` secrets exist                              | blocks when secrets present |
 | `storage`  | live object-store suite (`tests/storage-remote.it.test.ts`) against the real bucket — **self-skips** unless those two secrets plus `SUPABASE_STORAGE_BUCKET` exist                                                                     | blocks when secrets present |
 | `browser`  | best-effort Chromium libs → build → start the app (local auth on) → wait for `/api/ready` → **assert Chromium is launchable** → `npm run smoke` end-to-end; failing sub-steps are re-emitted as check annotations, server log uploaded | blocks                      |
-| `docker`   | build both images → run the web image → verify `/api/ready` responds                                                                                                                                                                   | blocks                      |
 
 The `browser` job is the one that catches environment regressions: it exercises discovery, capture, section extraction, comparison, audit, redesign, preview render, assistant and export against a live server with a real fixture site. Steps that cannot run in CI are reported as `SKIP` with a reason, never as passes.
 
-Deploy: `vercel deploy --prod` (or a Vercel Git integration on `main`). Container deploys are `docker build` → push → `fly deploy`/ECS service update. Add an approval gate before production if the repository is shared.
+Deploy: `vercel deploy --prod` (or a Vercel Git integration on `main`). Worker deploys are a pull on the VM (or a `gh workflow run worker.yml` for the Actions path). Add an approval gate before production if the repository is shared.
 
 ---
 
@@ -365,12 +340,12 @@ Web and worker images are tagged by commit SHA, so a rollback is a tag change, n
 | Run the retention purge  | `curl -X POST -H "x-veyra-maintenance-token: $TOKEN" $BASE/api/admin/maintenance`                                                                     |
 | Inspect queue depth      | `curl -s $BASE/api/health \| jq '.queue'`                                                                                                             |
 | Inspect a job            | `curl -s -b jar.txt $BASE/api/jobs/{id}`                                                                                                              |
-| Tail worker logs         | `fly logs` / `docker compose logs -f worker` (JSON lines)                                                                                             |
+| Tail worker logs         | `journalctl -u veyra-worker -f`, `gh run watch` for the Actions worker (JSON lines)                                                                   |
 | Restart a wedged browser | restart the worker replica; the browser is per-process                                                                                                |
 | Re-run a failed capture  | Pages workspace → recapture, or `POST /api/projects/{id}/pages/{pageId}/recapture`                                                                    |
 | Dead-lettered jobs       | query `jobs where status = 'dead'`, read `error`, fix the cause, then re-enqueue with the same idempotency key (it re-queues rather than duplicating) |
 
-Scheduled work: the worker runs `purgeTemporaryAssets()` every `MAINTENANCE_INTERVAL_MS` (default 30 min). If you prefer an external scheduler, call `POST /api/admin/maintenance` from a cron with the maintenance token instead.
+Scheduled work: the worker runs `purgeTemporaryAssets()` and the stale-`processing` reaper (`reapStaleJobs()`, `JOB_STALE_MS`, default 15 min) every `MAINTENANCE_INTERVAL_MS` (default 30 min). If you prefer an external scheduler, call `POST /api/admin/maintenance` from a cron with the maintenance token instead — it runs both now.
 
 ---
 
@@ -378,19 +353,19 @@ Scheduled work: the worker runs `purgeTemporaryAssets()` every `MAINTENANCE_INTE
 
 Recorded because an undocumented gap reads as a claim:
 
-| Item                   | Status                 | Detail                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ---------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Repository             | ✅ complete            | Web app, API, worker, scripts, migrations, tests, CI, Docker                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Automated tests        | ✅ 227 passing         | 18 files; `npm test` (two live integration suites — Postgres adapter, Supabase Storage — skip offline)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Type/lint gates        | ✅ clean               | `tsc --noEmit`, `eslint .`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Supabase project       | ✅ **attached**        | `veyra` (`pczlchgagtyijadpbzqt`, `eu-west-2`, free plan, Postgres 17.12, org `Founda`). `0001_init.sql` + `0002_cascade_integrity.sql` applied and verified by SQL: 20 tables, RLS on all 20, 22 policies, 47 indexes, 3 triggers, 5 foreign keys. Supabase Auth configured (site URL, redirect allow list, `mailer_autoconfirm=true` — test posture, see §5.1). Free-plan limits apply: 500 MB, 1 GB storage, 5 GB egress, and the project pauses after ~a week of inactivity.                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Postgres verified live | ⚠️ **read path only**  | The deployment answers `backend=postgres supabase-configured` with `database.ok=true` (757 ms cold) from `/api/health`, which is a real `select` through PostgREST — so the client, schema, snake_case mapping and service-role access all work. The **write path is not yet proven end to end**: `tests/store-postgres.it.test.ts` covers it, but it needs the two repository secrets to run in CI (they cannot be written by the current token), and no authenticated POST has been made against the deployment yet.                                                                                                                                                                                                                                                                                                                                                                   |
-| Object storage         | ✅ **attached**        | Private Supabase Storage bucket `veyra-artefacts` (`0003_storage_bucket.sql`, 25 MB/object cap, **no storage policies** — the app uses the service role and every read is ownership-checked in the route). `storage.ts` selects it when `SUPABASE_STORAGE_BUCKET` is set; `/api/health` runs a write→read→verify→delete probe (`checks.storage.detail = backend=supabase bucket=veyra-artefacts probe=verified`) and `host.ephemeralArtefacts` is `false`. Verified live. Free-plan ceiling: 1 GB storage, 5 GB egress/month.                                                                                                                                                                                                                                                                                                                                                            |
-| Vercel deployment      | ✅ **live (web tier)** | Project `veyra` (`prj_il4r6D4zA5JCAgEV9TZKZ6w8fltf`, team `brave290-s-projects`, hobby, `iad1`, Node 26, 300 s) from `main` — alias **https://veyra-theta-gray.vercel.app**. Env: `SESSION_SECRET`, `VEYRA_WRITABLE_DIR=/tmp/veyra`, `VEYRA_LOG_LEVEL`, `NEXT_PUBLIC_SITE_URL`, `SUPABASE_STORAGE_BUCKET=veyra-artefacts`, plus the Supabase integration's `NEXT_PUBLIC_SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`/`POSTGRES_*`. **Durable now:** data in Postgres, artefacts in the bucket — `/api/health` reports `backend=postgres`, `ephemeralDatabase:false`, `ephemeralArtefacts:false`. The local-auth vars (`VEYRA_ALLOW_LOCAL_AUTH`, `LOCAL_USER_*`) are now **inert**: Supabase Auth is configured, so production sign-in is Supabase and `dev@veyra.local` is refused. The one honest gap left: **no browser runs on a serverless host**, so captures need a worker beside it. |
-| Worker deployment      | ❌ not deployed        | `Dockerfile.worker` and `docker-compose.yml` are ready; no hosted worker is running.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| AI provider            | ❌ not configured      | No API key in this environment. Deterministic analysis and the local parser are the active paths, and the UI says so.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| Firefox / WebKit       | ❌ unavailable         | Playwright browser downloads fail in the sandbox; reported honestly by `probeEngines()`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Chromium capture       | ⚠️ **verified in CI**  | The `@sparticuz/chromium` binary dies with SIGBUS **in this dev sandbox** and cannot run on Vercel at all. But the CI `browser` job launches it on a free GitHub-hosted runner and drives the full chain green — scan → capture → sections → profile → audit → recommendations → exports → download — which is also what caught the `page.evaluate` extraction bug (scripts passed as bare `() => {}` strings returned `undefined`). Production needs a hosted worker (a free Actions runner, or a container) to drain capture jobs.                                                                                                                                                                                                                                                                                                                                                     |
-| CI                     | ✅ **green**           | All six jobs run on GitHub-hosted runners for this public repo: `quality` (prettier/tsc/eslint/build), `test` (227 unit/integration), `postgres` + `storage` (live adapter suites — self-skip until the three repository secrets are added; the token here cannot write them), `browser` (real-Chromium e2e: the API smoke test **and** `npm run ui-audit`, which drives the actual interface and measures layout shift, the hamburger, the theme toggle and the sign-in form; the `workflow_dispatch` input `ui_audit_url` runs the same audit against a live deployment, including a real sign-in when the optional `UI_AUDIT_EMAIL`/`UI_AUDIT_PASSWORD` secrets exist) and `docker` (both images build). The workflow had never parsed before PR #4 — a template literal containing `}:` broke the YAML — and is green now.                                                           |
+| Item                   | Status                 | Detail                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Repository             | ✅ complete            | Web app, API, worker, scripts, migrations, tests, CI. No container images by decision — the worker runs as plain Node (§4).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Automated tests        | ✅ 236 passing         | 19 files; `npm test` (two live integration suites — Postgres adapter, Supabase Storage — skip offline)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Type/lint gates        | ✅ clean               | `tsc --noEmit`, `eslint .`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Supabase project       | ✅ **attached**        | `veyra` (`pczlchgagtyijadpbzqt`, `eu-west-2`, free plan, Postgres 17.12, org `Founda`). `0001_init.sql` + `0002_cascade_integrity.sql` applied and verified by SQL: 20 tables, RLS on all 20, 22 policies, 47 indexes, 3 triggers, 5 foreign keys. Supabase Auth configured (site URL, redirect allow list, `mailer_autoconfirm=true` — test posture, see §5.1). Free-plan limits apply: 500 MB, 1 GB storage, 5 GB egress, and the project pauses after ~a week of inactivity.                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Postgres verified live | ⚠️ **read path only**  | The deployment answers `backend=postgres supabase-configured` with `database.ok=true` (757 ms cold) from `/api/health`, which is a real `select` through PostgREST — so the client, schema, snake_case mapping and service-role access all work. The **write path is not yet proven end to end**: `tests/store-postgres.it.test.ts` covers it, but it needs the two repository secrets to run in CI (they cannot be written by the current token), and no authenticated POST has been made against the deployment yet.                                                                                                                                                                                                                                                                                                                                                                                        |
+| Object storage         | ✅ **attached**        | Private Supabase Storage bucket `veyra-artefacts` (`0003_storage_bucket.sql`, 25 MB/object cap, **no storage policies** — the app uses the service role and every read is ownership-checked in the route). `storage.ts` selects it when `SUPABASE_STORAGE_BUCKET` is set; `/api/health` runs a write→read→verify→delete probe (`checks.storage.detail = backend=supabase bucket=veyra-artefacts probe=verified`) and `host.ephemeralArtefacts` is `false`. Verified live. Free-plan ceiling: 1 GB storage, 5 GB egress/month.                                                                                                                                                                                                                                                                                                                                                                                 |
+| Vercel deployment      | ✅ **live (web tier)** | Project `veyra` (`prj_il4r6D4zA5JCAgEV9TZKZ6w8fltf`, team `brave290-s-projects`, hobby, `iad1`, Node 26, 300 s) from `main` — alias **https://veyra-theta-gray.vercel.app**. Env: `SESSION_SECRET`, `VEYRA_WRITABLE_DIR=/tmp/veyra`, `VEYRA_LOG_LEVEL`, `NEXT_PUBLIC_SITE_URL`, `SUPABASE_STORAGE_BUCKET=veyra-artefacts`, plus the Supabase integration's `NEXT_PUBLIC_SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`/`POSTGRES_*`. **Durable now:** data in Postgres, artefacts in the bucket — `/api/health` reports `backend=postgres`, `ephemeralDatabase:false`, `ephemeralArtefacts:false`. The local-auth vars (`VEYRA_ALLOW_LOCAL_AUTH`, `LOCAL_USER_*`) are now **inert**: Supabase Auth is configured, so production sign-in is Supabase and `dev@veyra.local` is refused. The one honest gap left: **no browser runs on a serverless host**, so captures need a worker beside it.                      |
+| Worker deployment      | ❌ not deployed        | The free path is wired: `.github/workflows/worker.yml` drains the queue on a GitHub-hosted runner with `WORKER_MAX_RUNTIME_MS` bounded runs — but it has **not been executed against the live database yet** (it needs the `SESSION_SECRET` secret added, then `gh workflow run worker.yml`). No always-on worker is running.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| AI provider            | ❌ not configured      | No API key in this environment. Deterministic analysis and the local parser are the active paths, and the UI says so.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Firefox / WebKit       | ❌ unavailable         | Playwright browser downloads fail in the sandbox; reported honestly by `probeEngines()`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Chromium capture       | ⚠️ **verified in CI**  | The `@sparticuz/chromium` binary dies with SIGBUS **in this dev sandbox** and cannot run on Vercel at all. But the CI `browser` job launches it on a free GitHub-hosted runner and drives the full chain green — scan → capture → sections → profile → audit → recommendations → exports → download — which is also what caught the `page.evaluate` extraction bug (scripts passed as bare `() => {}` strings returned `undefined`). Production needs a hosted worker (a free Actions runner, or a container) to drain capture jobs.                                                                                                                                                                                                                                                                                                                                                                          |
+| CI                     | ✅ **green**           | All six jobs run on GitHub-hosted runners for this public repo: `quality` (prettier/tsc/eslint/build), `test` (227 unit/integration), `postgres` + `storage` (live adapter suites — self-skip until the three repository secrets are added; the token here cannot write them), `browser` (real-Chromium e2e: the API smoke test **and** `npm run ui-audit`, which drives the actual interface and measures layout shift, the hamburger, the theme toggle and the sign-in form; the `workflow_dispatch` input `ui_audit_url` runs the same audit against a live deployment, including a real sign-in when the optional `UI_AUDIT_EMAIL`/`UI_AUDIT_PASSWORD` secrets exist) and a separate `worker.yml` workflow (GitHub-Actions capture worker, dispatch-only until the secrets are added). The workflow had never parsed before PR #4 — a template literal containing `}:` broke the YAML — and is green now. |
 
 The next concrete steps are, in order: attach a Supabase project (or point `DATABASE_URL` at any Postgres) and migrate; deploy a worker container; deploy the web tier; run `npm run smoke -- --base <url>`; then add an AI provider and re-run the smoke test to confirm the model path.

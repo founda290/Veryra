@@ -27,7 +27,7 @@ const nextConfig = {
   // On Vercel the browser cannot run at all (src/lib/browser.ts refuses before
   // importing it), so shipping ~60 MB of compressed Chromium and puppeteer-core
   // into every function would only risk the platform's function-size limit.
-  // Containers and VMs keep the full trace — the worker needs those packages.
+  // VMs and worker hosts keep the full trace — the worker needs those packages.
   ...(process.env.VERCEL
     ? {
         outputFileTracingExcludes: {

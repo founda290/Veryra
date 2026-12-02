@@ -63,7 +63,7 @@ LB ─▶ web ×N ─┬─▶ Postgres (RLS)
 
 - Set `DATABASE_URL`/Supabase env + `REDIS_URL`.
 - Web replicas are stateless; workers scale on queue depth.
-- This is the intended production shape and what `docker-compose.yml` runs locally.
+- This is the intended production shape; locally it is `npm run worker` against the same store (DEPLOYMENT.md §4).
 
 ### T2 — Managed serverless web + container workers
 
