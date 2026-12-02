@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { resolvePlan } from './plans';
 import { logger } from './logger';
 import { getStore, uid, nowIso } from './store';
+import { byokProviders } from './byok';
 
 export type AiTask = 'vision' | 'text' | 'structured' | 'specialised';
 export type AiCapability = 'text' | 'vision' | 'structured';
@@ -27,6 +28,8 @@ export interface AiProviderConfig {
   timeoutMs?: number;
   maxRetries?: number;
   priority?: number;
+  /** True when the key belongs to the calling user (BYOK), not the operator. */
+  byok?: boolean;
 }
 
 export class AiUnavailableError extends Error {
@@ -137,10 +140,10 @@ export interface RouteCandidate {
   model: AiModelConfig;
 }
 
-export function routeModel(task: AiTask, preferredModel?: string): RouteCandidate | null {
+export function routeModel(task: AiTask, preferredModel?: string, list: AiProviderConfig[] = providers()): RouteCandidate | null {
   const cap = REQUIRED[task];
   const all: RouteCandidate[] = [];
-  for (const provider of providers()) {
+  for (const provider of list) {
     for (const model of provider.models) {
       if (model.capabilities.includes(cap)) all.push({ provider, model });
     }
@@ -150,6 +153,27 @@ export function routeModel(task: AiTask, preferredModel?: string): RouteCandidat
     if (exact) return exact;
   }
   return all[0] ?? null;
+}
+
+/**
+ * Providers available to a specific user: their own BYOK keys first (priority
+ * 10), then operator-configured providers. When both configure the same
+ * provider id the user's key wins, because it is the more explicit choice.
+ * The BYOK read is one store query per AI call — cheap, and it means a newly
+ * saved or deleted key takes effect immediately without a process restart.
+ */
+export async function providersFor(ownerId: string): Promise<AiProviderConfig[]> {
+  const env = providers();
+  let own: AiProviderConfig[] = [];
+  try {
+    own = await byokProviders(ownerId);
+  } catch (e) {
+    // A BYOK outage must not take down operator-configured AI. Logged, not
+    // swallowed: the request continues with env providers only.
+    logger.warn('ai', 'byok provider resolution failed', { error: String(e).slice(0, 300) });
+  }
+  const ownIds = new Set(own.map((p) => p.id));
+  return [...own, ...env.filter((p) => !ownIds.has(p.id))];
 }
 
 export function aiStatus(): {
@@ -377,13 +401,21 @@ export async function runAi(req: AiRequest, opts: { allowFallback?: boolean; pre
       return hit;
     }
   }
-  if (!providers().length) {
+  const list = req.ownerId ? await providersFor(req.ownerId) : providers();
+  if (!list.length) {
     throw new AiUnavailableError(
       'no AI provider configured',
-      'Set VEYRA_AI_PROVIDERS or OPENAI_COMPATIBLE_* environment variables — see AI-ORCHESTRATION.md',
+      'Add a provider key in Settings (bring your own key) or set VEYRA_AI_PROVIDERS / OPENAI_COMPATIBLE_* environment variables — see AI-ORCHESTRATION.md',
     );
   }
-  if (req.ownerId) {
+  const primary = routeModel(req.task, opts.preferredModel, list);
+  if (!primary) {
+    throw new AiUnavailableError(`no configured model supports task "${req.task}"`, `Required capability: ${REQUIRED[req.task]}`);
+  }
+  // The daily token budget protects the operator's spend. A call served by the
+  // user's own key costs the operator nothing, so the gate applies only when
+  // the primary candidate is operator-configured.
+  if (req.ownerId && !primary.provider.byok) {
     const budget = await aiBudgetStatus(req.ownerId);
     if (budget.exhausted) {
       throw new AiUnavailableError(
@@ -392,14 +424,10 @@ export async function runAi(req: AiRequest, opts: { allowFallback?: boolean; pre
       );
     }
   }
-  const primary = routeModel(req.task, opts.preferredModel);
-  if (!primary) {
-    throw new AiUnavailableError(`no configured model supports task "${req.task}"`, `Required capability: ${REQUIRED[req.task]}`);
-  }
   const candidates: RouteCandidate[] = [primary];
   if (opts.allowFallback !== false) {
     const cap = REQUIRED[req.task];
-    for (const provider of providers()) {
+    for (const provider of list) {
       if (provider.id === primary.provider.id) continue;
       const m = provider.models.find((x) => x.capabilities.includes(cap));
       if (m) candidates.push({ provider, model: m });

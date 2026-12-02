@@ -320,3 +320,50 @@ export interface DesignOperationInput {
   changes: Record<string, string | number>;
   reason?: string;
 }
+
+// ---- bring-your-own-key AI providers -------------------------------------
+// Client-safe vocabulary for the dashboard BYOK surface. Key material never
+// appears in any of these shapes: records carry only the encrypted ciphertext
+// plus a short hint, and the API never returns either to the browser.
+export type ProviderCapability = 'text' | 'vision' | 'structured';
+
+export interface ByokPreset {
+  id: string;
+  label: string;
+  baseUrl: string;
+  defaultModel: string;
+  capabilities: ProviderCapability[];
+  /** Where the user obtains an API key for this provider. */
+  keyUrl: string;
+  costPer1kInput?: number;
+  costPer1kOutput?: number;
+  /** Local-only endpoints (loopback) need VEYRA_ALLOW_LOCALHOST=1. */
+  devOnly?: boolean;
+}
+
+export interface ProviderKeyInput {
+  provider: string;
+  apiKey: string;
+  baseUrl?: string;
+  model?: string;
+  label?: string;
+}
+
+export interface ProviderKeyMeta {
+  id: string;
+  ownerId: string;
+  provider: string;
+  label: string;
+  baseUrl: string;
+  model: string;
+  capabilities: ProviderCapability[];
+  /** Last 4 characters of the key, for recognition only. */
+  keyHint: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProviderKeyRecord extends ProviderKeyMeta {
+  /** AES-256-GCM ciphertext, base64 `iv:tag:ciphertext`. Never leaves the server. */
+  encryptedKey: string;
+}

@@ -212,6 +212,10 @@ Per-provider failure counting opens a circuit after repeated errors, so a failin
 
 With no provider configured, the product still scans, captures, measures, audits, compares, redesigns (rule-based directions) and exports. The assistant uses `parseInstructionLocally`, discloses "built-in deterministic parser (no AI provider configured)" in every reply, and asks for clarification instead of guessing. `GET /api/ai/status` reports the truth to the UI.
 
+### User-supplied provider keys (BYOK)
+
+Keys pasted on the Settings page are encrypted with AES-256-GCM (key derived from `SESSION_SECRET` via `scrypt`) before storage; the deployment refuses to store keys when `SESSION_SECRET` is absent rather than keeping plaintext. No read path returns key material or ciphertext to the browser — the API serves only provider, model and a 4-character hint. A custom base URL is a server-side fetch target and must pass the same SSRF policy as scan targets at save time (§2), so a stored key cannot be pointed at internal services. Rows live in `provider_keys` with owner-scoped RLS and are deleted with the user.
+
 ---
 
 ## 8. Skill supply chain
