@@ -154,6 +154,8 @@ src/
   proxy.ts             session refresh + protected-route redirects (Next 16 `proxy` convention)
 supabase/migrations/   0001_init.sql (20 tables, RLS, indexes, triggers)
                        0002_cascade_integrity.sql (missing FKs → real cascade)
+                       0003_storage_bucket.sql (private veyra-artefacts bucket)
+                       0004_provider_keys.sql (BYOK AI keys, ciphertext only)
 scripts/               migrate.ts · seed.ts · smoke.ts
 workers/               browser-worker.ts
 tests/                 21 files, 273 tests

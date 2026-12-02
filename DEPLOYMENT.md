@@ -123,7 +123,7 @@ The recommended free-first production shape.
 ### 5.1 Supabase
 
 1. Create a project (Organisation → New project). _Free plan limit: two active projects per organisation — if creation returns `400`, either upgrade or free a slot._ This deployment uses `veyra` (`pczlchgagtyijadpbzqt`, `eu-west-2`, free, Postgres 17.12).
-2. Apply the migrations in order — SQL Editor, the Management API path in §7, or the connector: `0001_init.sql` then `0002_cascade_integrity.sql`. Both are idempotent.
+2. Apply the migrations in order — SQL Editor, the Management API path in §7, or the connector: `0001_init.sql`, then `0002_cascade_integrity.sql`, then `0003_storage_bucket.sql` (or create the bucket in the dashboard), then `0004_provider_keys.sql` (needed only for dashboard BYOK keys). All are idempotent.
 3. Project Settings → API: copy the **Project URL** and the **service_role** key (or a `secret` API key). Setting `NEXT_PUBLIC_SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` switches the store to Postgres — that is the whole switch, no code change.
    - On Vercel, attaching the Supabase integration does this for you: it injects `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_PROJECT_REF`, `POSTGRES_*` and the auth keys. Redeploy afterwards; env changes do not reach a live deployment on their own.
    - **The anon key changes authentication, not just storage.** `NEXT_PUBLIC_SUPABASE_ANON_KEY` present ⇒ the app runs in Supabase Auth mode and local sign-in is refused (`localAuthAllowed()` returns false). Leave it unset to keep the `dev@veyra.local` demo identity; set it for real accounts. There is no both-at-once mode.
@@ -227,7 +227,7 @@ npm run db:migrate
 - runs `psql` with `ON_ERROR_STOP=1` so a partial apply is a hard failure,
 - prints the manual fallback command.
 
-Both migrations are idempotent (`create … if not exists`, `drop policy/trigger/constraint if exists`, `create or replace function`), so re-running is safe. Apply `0001_init.sql` then `0002_cascade_integrity.sql`.
+Both migrations are idempotent (`create … if not exists`, `drop policy/trigger/constraint if exists`, `create or replace function`), so re-running is safe. Apply `0001_init.sql` then `0002_cascade_integrity.sql`; `0003_storage_bucket.sql` creates the object bucket and `0004_provider_keys.sql` the BYOK key table (required only for the dashboard's bring-your-own-key feature).
 
 **Verify after migrating:**
 

@@ -256,7 +256,7 @@ Each domain union in `src/lib/types.ts` has a matching `check` constraint, so th
 
 ## 7. Migrations
 
-`supabase/migrations/` holds two idempotent files: `0001_init.sql` (459 lines — the whole schema) and `0002_cascade_integrity.sql` (the foreign keys the file backend's cascade already implemented; see §12). Both are **idempotent**: `create extension if not exists`, `create table if not exists`, `create index if not exists`, `drop policy if exists` before each `create policy`, `drop trigger if exists` before each `create trigger`, and `create or replace function`.
+`supabase/migrations/` holds idempotent files: `0001_init.sql` (459 lines — the whole schema), `0002_cascade_integrity.sql` (the foreign keys the file backend's cascade already implemented; see §12), `0003_storage_bucket.sql` (the private `veyra-artefacts` object bucket) and `0004_provider_keys.sql` (BYOK AI provider keys — ciphertext only, AES-256-GCM is applied by the application before insert; see AI-ORCHESTRATION.md §11). All are **idempotent**: `create extension if not exists`, `create table if not exists`, `create index if not exists`, `drop policy if exists` before each `create policy`, `drop trigger if exists` before each `create trigger`, and `create or replace function`.
 
 Apply it with:
 
@@ -273,7 +273,7 @@ npm run db:migrate                      # uses psql with ON_ERROR_STOP=1
 
 `scripts/migrate.ts` records each applied file in `public.schema_migrations` (`migration`, `applied_at`, `bytes`), refuses to run without a target, and prints the exact reason. Re-running is safe; `--force` re-applies, `--file <prefix>` applies one file.
 
-Manual fallback: `psql "$DATABASE_URL" -f supabase/migrations/0001_init.sql -f supabase/migrations/0002_cascade_integrity.sql`.
+Manual fallback: `psql "$DATABASE_URL" -f supabase/migrations/0001_init.sql -f supabase/migrations/0002_cascade_integrity.sql` (add `-f supabase/migrations/0003_storage_bucket.sql -f supabase/migrations/0004_provider_keys.sql` for storage and BYOK keys).
 
 **Adding a migration**: create `supabase/migrations/000N_name.sql`, keep it idempotent, add matching `Store` methods to _both_ backends, and add a test in `tests/store-file.test.ts`. A schema change that only exists in Postgres is a bug — the file backend is a supported runtime, not a stub.
 

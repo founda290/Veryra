@@ -14,6 +14,8 @@ import { SUPPORTED_FORMATS } from '@/lib/image';
 import { storageInfo } from '@/lib/storage';
 import { workerDispatchInfo } from '@/lib/worker-dispatch';
 import { Panel, Chip, Stat, InfoNote } from '@/components/ui';
+import { ByokProviders } from '@/components/ByokProviders';
+import { BYOK_PRESETS, byokConfigured } from '@/lib/byok';
 import { IconShield, IconLock, IconLayers, IconDevice, IconSpark, IconGauge, IconExport, IconCode } from '@/components/icons';
 
 export const metadata: Metadata = { title: 'Settings' };
@@ -233,6 +235,22 @@ export default async function SettingsPage() {
             <p className="text-xs text-2">
               Model output is always schema-validated before it can touch a variation. Unsupported operations are rejected and reported, never silently applied.
             </p>
+          </div>
+        </Panel>
+
+        <Panel
+          title={
+            <span className="flex items-center gap-1.5">
+              <IconLock size={14} /> Bring your own key
+            </span>
+          }
+        >
+          <div className="flex flex-col gap-3">
+            <p className="text-sm text-2">
+              Paste an API key from any supported provider and your own key is used first for your AI requests — ahead of any operator-configured provider. Keys
+              are encrypted at rest and never leave the server.
+            </p>
+            <ByokProviders presets={BYOK_PRESETS} storageReady={byokConfigured()} />
           </div>
         </Panel>
 

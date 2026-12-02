@@ -332,6 +332,19 @@ There is also a **hard per-user daily token budget**: `runAi` refuses a request 
 
 ---
 
+## 11b. Bring your own key (BYOK)
+
+A user can paste an API key from a supported provider on the Settings page (OpenAI, Groq, Mistral, DeepSeek, OpenRouter, Together, or any OpenAI-compatible endpoint) and their own key is used **first** for their AI requests — routing priority 10, ahead of every operator-configured provider (50+). When both configure the same provider id, the user's key wins, because it is the more explicit choice. The daily token budget gate applies only to operator-configured providers: a call served by the user's own key costs the operator nothing, so it is not counted against the operator's budget (the usage row is still written, so the spend remains visible at `/settings/usage`).
+
+Security posture (see SECURITY.md §7):
+
+- Keys are encrypted with **AES-256-GCM** before they reach the store; the encryption key is derived (`scrypt`) from `SESSION_SECRET`. Without `SESSION_SECRET` the deployment **refuses to store keys** — it never falls back to plaintext.
+- Key material is **write-only from the browser's perspective**: no API response ever contains a key or its ciphertext. The dashboard shows only the provider, model and a 4-character hint.
+- A user-supplied custom base URL is a server-side fetch target, so it passes the **same SSRF policy** as scan targets (`assertUrlSafe`) at save time — internal hostnames, metadata endpoints and non-standard ports are refused.
+- Storage is a per-user row in `provider_keys` (migration `0004_provider_keys.sql`, RLS owner-only, unique per owner/provider/base-URL). Both store backends implement it; the file backend stores the same ciphertext.
+
+---
+
 ## 12. Observability
 
 Log events (`service: 'ai'`):

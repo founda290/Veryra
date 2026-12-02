@@ -25,6 +25,7 @@ import type {
   SavedAsset,
   AuditLog,
   JobRecord,
+  ProviderKeyRecord,
 } from './types';
 
 export interface Conversation {
@@ -125,6 +126,10 @@ export interface Store {
   findJobByIdempotencyKey(key: string): Promise<JobRecord | null>;
   listJobs(scanId: string): Promise<JobRecord[]>;
   listQueuedJobs(limit: number): Promise<JobRecord[]>;
+  // byok provider keys
+  listProviderKeys(ownerId: string): Promise<ProviderKeyRecord[]>;
+  saveProviderKey(k: ProviderKeyRecord): Promise<void>;
+  deleteProviderKey(id: string, ownerId: string): Promise<boolean>;
 }
 
 // ==========================================================================
@@ -156,6 +161,7 @@ const TABLES = {
   auditLogs: { table: 'audit_logs', json: ['metadata'] },
   jobs: { table: 'jobs', json: ['payload'] },
   htmlSnapshots: { table: 'html_snapshots', json: [] },
+  providerKeys: { table: 'provider_keys', json: ['capabilities'] },
 } satisfies Record<string, TableSpec>;
 
 type EntityKey = keyof typeof TABLES;
@@ -550,6 +556,20 @@ function postgresStore(): Store {
       if (error) throw new Error(`jobs select failed: ${error.message}`);
       return ((data || []) as Row[]).map((r) => fromRow<JobRecord>(TABLES.jobs, r));
     },
+    async listProviderKeys(ownerId) {
+      return select<ProviderKeyRecord>('providerKeys', { ownerId });
+    },
+    async saveProviderKey(k) {
+      // One key per (owner, provider, base URL): re-saving replaces the stored
+      // ciphertext and bumps updated_at.
+      await upsert('providerKeys', k, 'owner_id,provider,base_url');
+    },
+    async deleteProviderKey(id, ownerId) {
+      const client = await pgClient();
+      const { data, error } = await client.from('provider_keys').delete().match({ id, owner_id: ownerId }).select('id');
+      if (error) throw new Error(`provider_keys delete failed: ${error.message}`);
+      return (data || []).length > 0;
+    },
   };
 }
 
@@ -576,6 +596,7 @@ interface DbShape {
   jobs: JobRecord[];
   conversations: Conversation[];
   htmlSnapshots: HtmlSnapshot[];
+  providerKeys: ProviderKeyRecord[];
 }
 
 /**
@@ -605,6 +626,7 @@ function emptyDb(): DbShape {
     jobs: [],
     conversations: [],
     htmlSnapshots: [],
+    providerKeys: [],
   };
 }
 
@@ -1007,6 +1029,24 @@ function fileStore(): Store {
         .filter((j) => j.status === 'queued')
         .sort((a, b) => a.priority - b.priority)
         .slice(0, limit);
+    },
+    async listProviderKeys(ownerId) {
+      const db = await loadLocal();
+      return db.providerKeys.filter((k) => k.ownerId === ownerId);
+    },
+    async saveProviderKey(k) {
+      await mutate((db) => {
+        const i = db.providerKeys.findIndex((x) => x.ownerId === k.ownerId && x.provider === k.provider && x.baseUrl === k.baseUrl);
+        if (i >= 0) db.providerKeys[i] = k;
+        else db.providerKeys.push(k);
+      });
+    },
+    async deleteProviderKey(id, ownerId) {
+      return mutate((db) => {
+        const before = db.providerKeys.length;
+        db.providerKeys = db.providerKeys.filter((k) => !(k.id === id && k.ownerId === ownerId));
+        return db.providerKeys.length < before;
+      });
     },
     async sumUsageUnits(ownerId, sinceIso) {
       const db = await loadLocal();
